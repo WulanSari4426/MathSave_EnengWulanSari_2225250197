@@ -8,17 +8,19 @@
 import {
   el, kepalaHalaman, kepalaFokus, tombol, tautanTombol, kotakGalat, teksMemuat, bilahKemajuan, isiUlang,
 } from '../komponen/elemen.js';
-import { daftarPembahasan } from '../komponen/blokMateri.js';
+import { daftarPembahasan, teksRumus } from '../komponen/blokMateri.js';
 import { buatLembar } from '../komponen/lembar.js';
 import { MATERI, SUB_MATERI_LATIHAN } from '../data/materi.js';
 import {
-  ambilSoalLatihan, ambilPetunjuk, periksaJawabanLatihan, periksaPemahaman, statusKuis,
+  ambilSoalLatihan, ambilPetunjuk, periksaJawabanLatihan, periksaPemahaman, statusKuis, simpanPenjelasan,
+  ambilPenjelasanSaya,
 } from '../layanan/api.js';
 import { uraiAngka } from '../logika/parserAngka.js';
 import { PESAN_LAINNYA } from '../logika/diagnosis.js';
 import { PESAN_FORMAT_ANGKA } from '../logika/periksaIsian.js';
 import {
   labelJawaban, pecahSorotan, KOLOM_PAHAMI, PILIHAN_DITANYA, susunDiketahui, ringkasLatihan, durasiDetik,
+  BATAS_PENJELASAN, periksaIsiPenjelasan,
 } from '../logika/latihan.js';
 import { formatSisaWaktu, sisaWaktuMs, hitungSelisihJam } from '../logika/kuis.js';
 import { pesanGalatRpc } from '../logika/pesanGalat.js';
@@ -141,7 +143,10 @@ function tampilkanSesi(wadah, { subMateri, tingkat: tingkatTeks }) {
       tautanTombol('Kembali ke Latihan', '#/latihan', { sekunder: true }));
       return;
     }
-    catatan = daftarSoal.map(() => ({ benarPertama: false, pernahBenar: false, petunjuk: 0, dicoba: false }));
+    catatan = daftarSoal.map(() => ({
+      benarPertama: false, pernahBenar: false, petunjuk: 0, dicoba: false,
+      penjelasan: null, penjelasanSebelumnya: false, penjelasanDiperiksa: false,
+    }));
     nomor = 0;
     tampilkanSoal();
   }
@@ -183,7 +188,7 @@ function tampilkanSesi(wadah, { subMateri, tingkat: tingkatTeks }) {
       }
       wadahPetunjuk.append(el('div', { className: 'kotak-petunjuk' },
         el('strong', { teks: `Petunjuk ${levelPetunjuk} dari ${hasil.data.level_maks} · ${hasil.data.langkah}` }),
-        el('p', { teks: hasil.data.teks ?? '' })));
+        teksRumus('p', hasil.data.teks ?? '')));
       tombolPetunjuk.textContent = 'Petunjuk berikutnya';
       tombolPetunjuk.hidden = levelPetunjuk >= hasil.data.level_maks;
     }, { sekunder: true });
@@ -232,9 +237,11 @@ function tampilkanSesi(wadah, { subMateri, tingkat: tingkatTeks }) {
         ? umpan('benar', 'Benar! Langkahmu sudah tepat.')
         : umpan('salah', `Belum tepat. ${data.pesan ?? PESAN_LAINNYA}`);
       const terakhir = nomor === daftarSoal.length - 1;
-      wadahHasil.replaceChildren(
+      isiUlang(wadahHasil,
         kepalaUmpan,
         daftarPembahasan(data.pembahasan, { bertahap: true }),
+        // F-11: hanya setelah jawaban benar (server juga menolak soal yang belum pernah dijawab benar).
+        data.benar ? tombol('Jelaskan dengan kata-katamu', () => bukaPenjelasan(soal, c), { sekunder: true }) : null,
         tombol('Coba lagi', () => {
           input.value = '';
           wadahHasil.replaceChildren();
@@ -319,6 +326,94 @@ function tampilkanSesi(wadah, { subMateri, tingkat: tingkatTeks }) {
   }
 
   // -------------------------------------------------------------------------
+  // F-11 Jelaskan dengan kata-katamu: setelah jawaban benar, tidak dinilai, disimpan lewat simpan_penjelasan.
+  // Penjelasan yang sudah tersimpan ditampilkan lagi (untuk dibaca sendiri) dan tidak dikirim dua kali.
+  // Penjelasan dari sesi sebelumnya dibaca lewat ambilPenjelasanSaya (RLS: milik sendiri) saat lembar dibuka,
+  // yaitu SETELAH jawaban benar, agar isinya (bisa memuat hasil) tidak terlihat sebelum siswa menjawab.
+  // -------------------------------------------------------------------------
+  function bukaPenjelasan(soal, c) {
+    const lembar = buatLembar({ judul: 'Jelaskan dengan kata-katamu' });
+    lembarAktif.push(lembar);
+    const tutup = () => tombol('Tutup', () => lembar.tutup(), { sekunder: true });
+    const tersimpan = (label) => el('div', { className: 'kotak-petunjuk' },
+      el('strong', { teks: label }), el('p', { teks: c.penjelasan }));
+
+    async function muatPenjelasan() {
+      isiUlang(lembar.isi, teksMemuat('Memeriksa penjelasanmu…'));
+      const hasil = await ambilPenjelasanSaya(soal.id);
+      if (!aktif || !lembar.dialog.isConnected) return;
+      // Gagal membaca: jangan tampilkan kolom baru, agar penjelasan lama tidak tergandakan tanpa sengaja.
+      if (!hasil.ok) {
+        isiUlang(lembar.isi, kotakGalat(hasil.kode_galat, muatPenjelasan), tutup());
+        return;
+      }
+      c.penjelasanDiperiksa = true;
+      if (hasil.data) {
+        c.penjelasan = hasil.data.isi;
+        c.penjelasanSebelumnya = true;
+      }
+      gambar();
+    }
+
+    function gambar() {
+      if (c.penjelasan) {
+        isiUlang(lembar.isi,
+          c.penjelasanSebelumnya
+            ? el('p', { className: 'keterangan', teks: 'Kamu sudah pernah menulis penjelasan untuk soal ini. Penjelasan ini tidak dinilai.' })
+            : umpan('benar', 'Penjelasanmu sudah tersimpan.'),
+          tersimpan(c.penjelasanSebelumnya ? 'Penjelasanmu sebelumnya' : 'Penjelasanmu'),
+          tutup());
+        return;
+      }
+      tampilkanIsian();
+    }
+
+    function tampilkanIsian() {
+      const hasilEl = el('div', { 'aria-live': 'polite' });
+      const idIsian = `penjelasan-${nomor}`;
+      const kolom = el('textarea', {
+        id: idIsian, className: 'isian isian-panjang', rows: 4, maxlength: BATAS_PENJELASAN,
+        'aria-describedby': `${idIsian}-ket`,
+      });
+      const simpan = tombol('Simpan penjelasan', async () => {
+        const cek = periksaIsiPenjelasan(kolom.value);
+        if (!cek.ok) {
+          kolom.setAttribute('aria-invalid', 'true');
+          hasilEl.replaceChildren(umpan('salah', cek.pesan));
+          kolom.focus();
+          return;
+        }
+        kolom.removeAttribute('aria-invalid');
+        simpan.disabled = true;
+        const hasil = await simpanPenjelasan(soal.id, cek.isi);
+        if (!aktif) return;
+        if (!hasil.ok) {
+          simpan.disabled = false;
+          hasilEl.replaceChildren(kotakGalat(hasil.kode_galat));
+          return;
+        }
+        c.penjelasan = cek.isi;
+        c.penjelasanSebelumnya = false;
+        isiUlang(lembar.isi, umpan('benar', 'Penjelasanmu tersimpan.'), tersimpan('Penjelasanmu'), tutup());
+      });
+      isiUlang(lembar.isi,
+        el('p', { className: 'keterangan', teks: 'Tulis mengapa jawabanmu benar, dengan kata-katamu sendiri. Penjelasan ini tidak dinilai.' }),
+        el('div', { className: 'kotak-soal' }, el('p', { teks: soal.teks_soal })),
+        el('div', { className: 'kolom-isian' },
+          el('label', { for: idIsian, teks: 'Penjelasanmu' }), kolom,
+          el('p', { id: `${idIsian}-ket`, className: 'keterangan', teks: `Paling banyak ${BATAS_PENJELASAN} karakter.` })),
+        simpan, hasilEl, tutup(),
+      );
+    }
+
+    lembar.dialog.addEventListener('close', () => lembar.hapus());
+    lembar.buka();
+    // Sudah diperiksa atau sudah disimpan di sesi ini → tidak perlu membaca server lagi.
+    if (c.penjelasan || c.penjelasanDiperiksa) gambar();
+    else muatPenjelasan();
+  }
+
+  // -------------------------------------------------------------------------
   function tampilkanRingkasan() {
     const r = ringkasLatihan(catatan);
     ket.textContent = 'Ringkasan';
@@ -349,5 +444,5 @@ function umpan(status, teks) {
   const benar = status === 'benar';
   return el('div', { className: `umpan-balik ${benar ? 'umpan-benar' : 'umpan-salah'}`, role: 'status' },
     el('span', { className: 'umpan-ikon', 'aria-hidden': 'true', teks: benar ? '✓' : '✕' }),
-    el('span', { teks }));
+    teksRumus('span', teks)); // pesan diagnosis, misalnya "ditulis p/100 = 5/100"
 }

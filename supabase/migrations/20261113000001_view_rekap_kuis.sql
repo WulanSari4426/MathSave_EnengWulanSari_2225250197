@@ -5,13 +5,20 @@
 --   melalui dasbor Supabase (Table Editor / SQL Editor) oleh peneliti.
 --
 -- Prinsip Keamanan & Privasi:
---   1. Hak akses view HANYA untuk service_role (dan postgres sebagai pemilik view).
---      Hak akses public, anon, dan authenticated (siswa/guru) DICABUT TOTAL.
+--   1. View HANYA dapat dibaca peran postgres (pemilik view), yaitu peran yang dipakai dasbor Supabase.
+--      Hak akses public, anon, authenticated (siswa/guru), dan service_role DICABUT TOTAL
+--      (keputusan pengembang 19 November 2026; architecture.md: service_role tidak punya hak baca langsung).
+--      Edge Function dan skrip tidak membaca view ini.
 --   2. View TIDAK memuat rahasia: auth_user_id, kata sandi, PIN, token, atau hash.
 --   3. Identitas yang ditampilkan sesuai kebutuhan analisis penelitian (RS-05, PT-11):
 --      siswa_id (UUID), username (nama tampilan), dan kelas.
 --   4. Guru tidak diberikan akses ke view ini atau ke dasbor Supabase (PT-17).
 --   5. Tidak mengubah tabel, aturan kuis, atau migrasi sebelumnya.
+--
+-- Catatan makna kolom (sama dengan selesaikan_kuis, migrasi 0003):
+--   jumlah_salah = 20 − jumlah_benar, SUDAH TERMASUK soal yang tidak dijawab. Jangan menjumlahkan
+--   jumlah_salah dengan jumlah_tidak_dijawab. Soal dijawab tetapi salah = jumlah_salah − jumlah_tidak_dijawab.
+--   Status sesi yang lewat batas waktu tetapi belum ditutup server: 'kedaluwarsa_belum_ditutup' di kedua view.
 
 -- ===========================================================================
 -- 1. View Rekap Per Siswa (Matriks Perbandingan P1 vs P2 + Nilai Tertinggi)
@@ -28,7 +35,11 @@ select
   case
     when s2.selesai_pada is not null then 'selesai_2_percobaan'
     when s1.selesai_pada is not null and s2.id is null then 'selesai_1_percobaan'
-    when (s1.id is not null and s1.selesai_pada is null) or (s2.id is not null and s2.selesai_pada is null) then 'sedang_berjalan'
+    -- Sesi terbuka: dibedakan seperti status_sesi di v_rekap_sesi_kuis (lewat batas waktu = kedaluwarsa).
+    when s2.id is not null and s2.selesai_pada is null then
+      case when s2.batas_waktu <= now() then 'kedaluwarsa_belum_ditutup' else 'sedang_berjalan' end
+    when s1.id is not null and s1.selesai_pada is null then
+      case when s1.batas_waktu <= now() then 'kedaluwarsa_belum_ditutup' else 'sedang_berjalan' end
     else 'belum_mulai'
   end as status_kuis,
   (case when s1.id is not null then 1 else 0 end + case when s2.id is not null then 1 else 0 end) as jumlah_percobaan,
@@ -140,10 +151,9 @@ left join public.kelas k on k.id = sw.kelas_id;
 -- ===========================================================================
 -- 3. Hak Akses dan Keamanan
 -- ===========================================================================
--- Cabut seluruh hak dari public, anon, dan authenticated (siswa & guru di app).
-revoke all on public.v_rekap_kuis from public, anon, authenticated;
-revoke all on public.v_rekap_sesi_kuis from public, anon, authenticated;
-
--- Beri hak baca hanya ke service_role (untuk skrip pengelola peneliti / Table Editor Supabase).
-grant select on public.v_rekap_kuis to service_role;
-grant select on public.v_rekap_sesi_kuis to service_role;
+-- Cabut seluruh hak dari public, anon, authenticated (siswa & guru di app), dan service_role.
+-- service_role ikut dicabut karena hak bawaan Supabase untuk objek baru buatan postgres memberinya
+-- hak tabel; tanpa GRANT apa pun, hanya postgres (pemilik, dipakai dasbor) yang dapat membaca.
+-- Migrasi ini tidak membuat fungsi, sehingga tidak ada hak EXECUTE yang perlu dicabut.
+revoke all on public.v_rekap_kuis from public, anon, authenticated, service_role;
+revoke all on public.v_rekap_sesi_kuis from public, anon, authenticated, service_role;

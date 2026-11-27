@@ -103,6 +103,55 @@ describe('Isi bank soal (task.md Fase 7)', () => {
   });
 });
 
+// Perencanaan (langkah Rencanakan, PRD 3A.1 "2. Rencanakan — pilih rumus yang sesuai"; F-08 petunjuk tingkat 2
+// "Rumus atau konsep yang sesuai"; KF-15 H9 pembahasan 4 langkah). Menjaga isi yang SUDAH ada, tidak menambah isi.
+describe('Langkah Rencanakan memuat rumus (perencanaan)', () => {
+  const RUMUS = /\b[BMApt]\s*=|=\s*[BMApt]\b/;
+
+  test('petunjuk tingkat 2 setiap soal latihan menyebut rumus yang dipakai', () => {
+    const tanpaRumus = SOAL_LATIHAN.filter((s) => !RUMUS.test(s.petunjuk[1])).map((s) => s.kode);
+    expect(tanpaRumus).toEqual([]);
+  });
+
+  test('langkah Rencanakan di pembahasan soal hitungan menyebut rumus; soal konsep dikecualikan', () => {
+    const hitungan = SEMUA_SOAL.filter((s) => s.kategori_kuis !== 'konsep');
+    expect(hitungan.filter((s) => !RUMUS.test(s.pembahasan[1].isi)).map((s) => s.kode)).toEqual([]);
+    // Soal konsep (istilah, satuan) tidak meminta hitungan, jadi Rencanakan-nya boleh tanpa rumus.
+    const konsepTanpaRumus = SEMUA_SOAL.filter((s) => s.kategori_kuis === 'konsep' && !RUMUS.test(s.pembahasan[1].isi));
+    expect(konsepTanpaRumus.map((s) => s.kode).sort()).toEqual(['KU-KONSEP-T1-PG-01', 'KU-KONSEP-T2-PG-01']);
+  });
+});
+
+// KB-13 (F-05, F-06): satu konsep dilatih dengan beberapa konteks cerita agar siswa bisa mengerjakan soal baru
+// (transfer; PRD bagian 3 "Transfer ke cerita yang berbeda", GL05, EL01). Tes ini hanya menjaga variasi yang
+// SUDAH ada di bank soal, tidak menambah isi. Soal perbandingan/keputusan belum ada di bank soal (RMT-R07).
+describe('Variasi konteks cerita untuk transfer (KB-13)', () => {
+  const MEMBELI = /\bmembeli\b/;
+
+  test('setiap sub-bab latihan memakai minimal dua konteks tempat (bank, koperasi, …)', () => {
+    for (const sub of ['P0', 'M2', 'M3', 'M4', 'M5', 'M6']) {
+      const tempat = new Set(SOAL_LATIHAN.filter((s) => s.sub_materi === sub).map((s) => s.konteks));
+      expect(tempat.size, `${sub}: ${[...tempat].join(', ')}`).toBeGreaterThanOrEqual(2);
+    }
+    expect(new Set(SOAL_LATIHAN.map((s) => s.konteks))).toEqual(new Set(['bank', 'koperasi', 'koperasi sekolah', 'bank desa']));
+  });
+
+  test('konteks "menabung untuk membeli barang" ada di latihan (M6) dan di semua soal penerapan kuis', () => {
+    const latihanBeli = SOAL_LATIHAN.filter((s) => MEMBELI.test(s.teks_soal));
+    expect(latihanBeli.some((s) => s.sub_materi === 'M6')).toBe(true);
+    expect(latihanBeli.length).toBeGreaterThanOrEqual(2);
+    const penerapan = SOAL_KUIS.filter((s) => s.kategori_kuis === 'penerapan');
+    // KF-12: paket kuis memuat 2 soal penerapan (sedang dan sulit); bank menyediakan keduanya
+    expect(new Set(penerapan.map((s) => s.tingkat))).toEqual(new Set([2, 3]));
+    expect(penerapan.every((s) => MEMBELI.test(s.teks_soal)), penerapan.map((s) => s.kode).join(' ')).toBe(true);
+  });
+
+  test('konteks cerita kuis juga beragam, tidak hanya satu tempat', () => {
+    const tempatKuis = new Set(SOAL_KUIS.filter((s) => s.sub_materi !== 'M1').map((s) => s.konteks));
+    expect(tempatKuis.size).toBeGreaterThanOrEqual(3);
+  });
+});
+
 describe('soal.sql di database (migrasi + RPC asli)', () => {
   let db;
   let idKeSoal;

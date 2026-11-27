@@ -101,6 +101,8 @@ Jika sebuah perubahan mengubah perilaku yang tertulis di dokumen, perbarui dokum
 - **Jangan pernah** menaruh `SUPABASE_SERVICE_ROLE_KEY`, kunci *secret*, `RAHASIA_KODE`, `RAHASIA_PENILAI`, atau `KODE_KELAS_HASH` di frontend, di repositori, atau di contoh kode. Hanya `VITE_SUPABASE_URL` dan kunci publik/anon yang boleh ada di frontend.
 - Perubahan skema dibuat sebagai file migrasi baru di `supabase/migrations/`. Jangan mengubah migrasi lama yang sudah dijalankan.
 - Setiap tabel atau fungsi baru wajib diuji di `tests/db/` (PGlite). Akhiri setiap migrasi dengan `revoke all on all functions in schema public from public, anon, authenticated;` lalu `grant execute` hanya untuk RPC yang terdaftar di api.md. Hak `EXECUTE` bawaan PUBLIC tidak hilang hanya dengan *default privileges* per schema. Simulasi Supabase hanya ada di `tests/db/bantuDb.js`, tidak di migrasi.
+  - **Pengecualian:** migrasi yang **tidak membuat dan tidak mengubah fungsi** (misalnya hanya *view*, hak tabel, atau kebijakan RLS) tidak wajib mengulang `revoke`/`grant execute` seluruh fungsi. Hak `EXECUTE` yang sudah benar dibiarkan. Contoh: `20261113000001_view_rekap_kuis.sql` dan `20261126000001_cabut_insert_penjelasan.sql`. Alasan pengecualian ditulis di komentar migrasinya, dan perubahan haknya tetap wajib diuji di `tests/db/`.
+  - Migrasi yang membuat atau mengubah fungsi (`create function`, `create or replace function`, `alter function`) **tetap wajib** diakhiri dengan `revoke all on all functions …` lalu `grant execute` seperti di atas.
 - Data pribadi siswa minimal: nama panggilan dan kelas.
 
 ## 8. Biaya dan Layanan Luar

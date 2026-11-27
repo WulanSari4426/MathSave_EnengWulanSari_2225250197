@@ -129,3 +129,37 @@ export const selesaikanKuis = (sesiKuisId, opsi) =>
 export const ringkasanKemajuan = (opsi) => panggilRpc('ringkasan_kemajuan', {}, opsi);
 export const riwayatBelajar = (batas = 20, sebelum = null, opsi) =>
   panggilRpc('riwayat_belajar', { p_batas: batas, p_sebelum: sebelum }, opsi);
+
+/**
+ * F-11 "Jelaskan dengan kata-katamu" (api.md 3.11). Hanya untuk soal yang sudah dijawab benar;
+ * isi maksimal 500 karakter. Tidak dinilai.
+ */
+export const simpanPenjelasan = (soalId, isi, opsi) =>
+  panggilRpc('simpan_penjelasan', { p_soal_id: soalId, p_isi: isi }, opsi);
+
+/**
+ * F-11: penjelasan yang pernah disimpan siswa yang sedang masuk untuk satu soal (api.md 3.11a).
+ * SELECT langsung ke `penjelasan_siswa`. Hanya difilter `soal_id`; `siswa_id` TIDAK pernah dikirim dari
+ * frontend. RLS `penjelasan_baca_milik_sendiri` (siswa_id = id_siswa_saya()) membatasi ke milik sendiri.
+ * Jika pernah tersimpan lebih dari sekali, yang terbaru yang dikembalikan.
+ * @returns {Promise<{ok: true, data: {isi: string, dibuat_pada: string}|null} | {ok: false, kode_galat: string}>}
+ */
+export async function ambilPenjelasanSaya(soalId, { klien = supabase } = {}) {
+  if (!klien) return { ok: false, kode_galat: 'BELUM_TERHUBUNG' };
+  if (typeof soalId !== 'string' || !soalId) return { ok: false, kode_galat: 'INPUT_TIDAK_VALID' };
+  try {
+    const { data, error } = await klien
+      .from('penjelasan_siswa')
+      .select('isi, dibuat_pada')
+      .eq('soal_id', soalId)
+      .order('dibuat_pada', { ascending: false })
+      .limit(1);
+    if (error) return { ok: false, kode_galat: tafsirkanGalatRpc(error) };
+    const baris = Array.isArray(data) ? data[0] : null;
+    if (!baris) return { ok: true, data: null };
+    if (typeof baris.isi !== 'string') return { ok: false, kode_galat: 'GALAT_SERVER' };
+    return { ok: true, data: { isi: baris.isi, dibuat_pada: baris.dibuat_pada ?? null } };
+  } catch {
+    return { ok: false, kode_galat: 'GALAT_JARINGAN' };
+  }
+}

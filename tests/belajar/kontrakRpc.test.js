@@ -7,8 +7,11 @@ import { join } from 'node:path';
 import { buatDb, buatSiswa, rpcSebagai, sebagaiAdmin } from '../db/bantuDb.js';
 import {
   ambilProfil, simpanKemajuan, ambilSoalLatihan, ambilPetunjuk, periksaPemahaman, periksaJawabanLatihan,
-  mulaiKuis, simpanJawabanKuis, statusKuis, selesaikanKuis, ringkasanKemajuan, riwayatBelajar,
+  mulaiKuis, simpanJawabanKuis, statusKuis, selesaikanKuis, ringkasanKemajuan, riwayatBelajar, simpanPenjelasan,
+  ambilPenjelasanSaya,
 } from '../../src/layanan/api.js';
+import { sebagai } from '../db/bantuDb.js';
+import { periksaIsiPenjelasan } from '../../src/logika/latihan.js';
 import { SEMUA_SOAL } from '../../supabase/seed/data/bankSoal.js';
 import { susunDiketahui } from '../../src/logika/latihan.js';
 import { petaTersimpan, cocokkanAntrean, ringkasStatus, statusSoal } from '../../src/logika/kuis.js';
@@ -96,6 +99,154 @@ describe('Fase 8: latihan lewat api.js', () => {
     expect((await ambilPetunjuk(idKuis, 1, { klien })).kode_galat).toBe('SOAL_TIDAK_DITEMUKAN');
     expect((await periksaJawabanLatihan({ soalId: idKuis, jawaban: 1, jumlahPetunjuk: 0, durasiDetik: 1 }, { klien })).kode_galat)
       .toBe('SOAL_TIDAK_DITEMUKAN');
+  });
+});
+
+describe('F-11: simpan penjelasan lewat api.js', () => {
+  test('ditolak sebelum soal dijawab benar; tersimpan setelah benar; batas 500 karakter', async () => {
+    const siswa = await buatSiswa(db);
+    const klien = klienUntuk(db, siswa);
+    const s = (await ambilSoalLatihan('M3', 1, 5, { klien })).data[0];
+    const bank = perKode[s.id];
+    const isi = periksaIsiPenjelasan('  Karena 8 bulan harus diubah ke tahun dulu.  ');
+
+    // Belum pernah benar (baru salah) → ditolak server
+    expect((await simpanPenjelasan(s.id, isi.isi, { klien })).kode_galat).toBe('INPUT_TIDAK_VALID');
+    await periksaJawabanLatihan({ soalId: s.id, jawaban: bank.pola_kesalahan[0].nilai, jumlahPetunjuk: 0, durasiDetik: 5 }, { klien });
+    expect((await simpanPenjelasan(s.id, isi.isi, { klien })).kode_galat).toBe('INPUT_TIDAK_VALID');
+
+    // Setelah benar → tersimpan, milik siswa itu, isi sudah dirapikan
+    await periksaJawabanLatihan({ soalId: s.id, jawaban: bank.jawaban, jumlahPetunjuk: 0, durasiDetik: 9 }, { klien });
+    expect(await simpanPenjelasan(s.id, isi.isi, { klien })).toEqual({ ok: true, data: { ok: true } });
+    await sebagaiAdmin(db);
+    const { rows } = await db.query('select isi from public.penjelasan_siswa where siswa_id = $1 and soal_id = $2', [siswa.siswaId, s.id]);
+    expect(rows.map((r) => r.isi)).toEqual(['Karena 8 bulan harus diubah ke tahun dulu.']);
+
+    // Batas server sama dengan batas perangkat
+    expect((await simpanPenjelasan(s.id, 'a'.repeat(501), { klien })).kode_galat).toBe('INPUT_TIDAK_VALID');
+    expect((await simpanPenjelasan(s.id, 'a'.repeat(500), { klien })).ok).toBe(true);
+  });
+});
+
+/**
+ * Klien tiruan untuk SELECT langsung (supabase.from(...).select().eq().order().limit()).
+ * Kueri dijalankan sebagai peran `authenticated` siswa itu, sehingga RLS ASLI dari migrasi berlaku.
+ * Setiap kueri dicatat agar tes bisa memastikan frontend hanya memfilter soal_id (tanpa siswa_id).
+ */
+function klienBaca(db, siswa, catat = []) {
+  return {
+    from(tabel) {
+      const q = { tabel, kolom: '*', filter: [], urut: null, batas: null };
+      const jalankan = async () => {
+        catat.push(q);
+        try {
+          await sebagai(db, siswa.authId);
+          const where = q.filter.map(([k], i) => `${k} = $${i + 1}`).join(' and ');
+          const sql = `select ${q.kolom} from public.${q.tabel}${where ? ` where ${where}` : ''}`
+            + `${q.urut ? ` order by ${q.urut[0]} ${q.urut[1] ? 'asc' : 'desc'}` : ''}${q.batas ? ` limit ${q.batas}` : ''}`;
+          const { rows } = await db.query(sql, q.filter.map(([, v]) => v));
+          return { data: rows, error: null };
+        } catch (e) {
+          return { data: null, error: { message: e.message } };
+        } finally {
+          await sebagaiAdmin(db);
+        }
+      };
+      const b = {
+        select(k) { q.kolom = k; return b; },
+        eq(k, v) { q.filter.push([k, v]); return b; },
+        order(k, { ascending = true } = {}) { q.urut = [k, ascending]; return b; },
+        limit(n) { q.batas = n; return b; },
+        then(selesai, gagal) { return jalankan().then(selesai, gagal); },
+      };
+      return b;
+    },
+  };
+}
+
+describe('F-11: membaca kembali penjelasan milik sendiri (SELECT langsung + RLS)', () => {
+  async function siswaDenganSoalBenar() {
+    const siswa = await buatSiswa(db);
+    const klien = klienUntuk(db, siswa);
+    const s = (await ambilSoalLatihan('M4', 1, 5, { klien })).data[0];
+    await periksaJawabanLatihan({ soalId: s.id, jawaban: perKode[s.id].jawaban, jumlahPetunjuk: 0, durasiDetik: 7 }, { klien });
+    return { siswa, klien, soal: s };
+  }
+
+  test('penjelasan milik sendiri terbaca; hanya soal_id yang dikirim, tanpa siswa_id', async () => {
+    const { siswa, klien, soal } = await siswaDenganSoalBenar();
+    expect((await simpanPenjelasan(soal.id, 'Karena bunga ditambah ke modal awal.', { klien })).ok).toBe(true);
+    const catat = [];
+    const hasil = await ambilPenjelasanSaya(soal.id, { klien: klienBaca(db, siswa, catat) });
+    expect(hasil.ok).toBe(true);
+    expect(hasil.data.isi).toBe('Karena bunga ditambah ke modal awal.');
+    expect(hasil.data.dibuat_pada).toBeTruthy();
+    expect(catat).toEqual([{ tabel: 'penjelasan_siswa', kolom: 'isi, dibuat_pada', filter: [['soal_id', soal.id]], urut: ['dibuat_pada', false], batas: 1 }]);
+  });
+
+  test('soal tanpa penjelasan → data null (keadaan kosong)', async () => {
+    const { siswa, soal } = await siswaDenganSoalBenar();
+    expect(await ambilPenjelasanSaya(soal.id, { klien: klienBaca(db, siswa) })).toEqual({ ok: true, data: null });
+  });
+
+  test('siswa lain tidak bisa membaca penjelasan siswa ini (RLS), walau memakai soal_id yang sama', async () => {
+    const pemilik = await siswaDenganSoalBenar();
+    await simpanPenjelasan(pemilik.soal.id, 'Rahasia milik pemilik.', { klien: pemilik.klien });
+    const lain = await buatSiswa(db);
+    expect(await ambilPenjelasanSaya(pemilik.soal.id, { klien: klienBaca(db, lain) })).toEqual({ ok: true, data: null });
+    // Tanpa filter soal_id pun, siswa lain tidak melihat satu baris pun milik pemilik
+    await sebagai(db, lain.authId);
+    const { rows } = await db.query('select isi from public.penjelasan_siswa');
+    await sebagaiAdmin(db);
+    expect(rows.map((r) => r.isi)).not.toContain('Rahasia milik pemilik.');
+  });
+
+  test('jika pernah tersimpan lebih dari sekali, yang terbaru yang dikembalikan; baris lama tidak diubah', async () => {
+    const { siswa, klien, soal } = await siswaDenganSoalBenar();
+    await simpanPenjelasan(soal.id, 'Penjelasan pertama.', { klien });
+    await sebagaiAdmin(db);
+    await db.query(`update public.penjelasan_siswa set dibuat_pada = now() - interval '1 day' where siswa_id = $1`, [siswa.siswaId]);
+    await simpanPenjelasan(soal.id, 'Penjelasan kedua.', { klien });
+    expect((await ambilPenjelasanSaya(soal.id, { klien: klienBaca(db, siswa) })).data.isi).toBe('Penjelasan kedua.');
+    await sebagaiAdmin(db);
+    const { rows } = await db.query('select isi from public.penjelasan_siswa where siswa_id = $1 order by dibuat_pada', [siswa.siswaId]);
+    expect(rows.map((r) => r.isi)).toEqual(['Penjelasan pertama.', 'Penjelasan kedua.']);
+  });
+});
+
+describe('F-11: ambilPenjelasanSaya menangani galat dengan aman', () => {
+  const klienGagal = (perilaku) => ({
+    from: () => {
+      const b = {
+        select: () => b, eq: () => b, order: () => b, limit: () => b,
+        then: (selesai, gagal) => perilaku().then(selesai, gagal),
+      };
+      return b;
+    },
+  });
+
+  test('jaringan putus (lempar galat) → GALAT_JARINGAN, tidak melempar', async () => {
+    const hasil = await ambilPenjelasanSaya('a1b2', { klien: klienGagal(() => Promise.reject(new TypeError('Failed to fetch'))) });
+    expect(hasil).toEqual({ ok: false, kode_galat: 'GALAT_JARINGAN' });
+  });
+
+  test('galat dari server diterjemahkan; galat lain → GALAT_SERVER', async () => {
+    expect(await ambilPenjelasanSaya('a1b2', { klien: klienGagal(async () => ({ data: null, error: { message: 'Failed to fetch' } })) }))
+      .toEqual({ ok: false, kode_galat: 'GALAT_JARINGAN' });
+    expect(await ambilPenjelasanSaya('a1b2', { klien: klienGagal(async () => ({ data: null, error: { message: 'permission denied for table penjelasan_siswa' } })) }))
+      .toEqual({ ok: false, kode_galat: 'GALAT_SERVER' });
+    expect(await ambilPenjelasanSaya('a1b2', { klien: klienGagal(async () => ({ data: [{ isi: 5 }], error: null })) }))
+      .toEqual({ ok: false, kode_galat: 'GALAT_SERVER' });
+  });
+
+  test('tanpa klien atau soal_id tidak sah → tidak ada kueri', async () => {
+    expect(await ambilPenjelasanSaya('a1b2', { klien: null })).toEqual({ ok: false, kode_galat: 'BELUM_TERHUBUNG' });
+    let dipanggil = false;
+    const klien = { from: () => { dipanggil = true; throw new Error('tidak boleh'); } };
+    for (const id of ['', null, undefined, 5]) {
+      expect(await ambilPenjelasanSaya(id, { klien })).toEqual({ ok: false, kode_galat: 'INPUT_TIDAK_VALID' });
+    }
+    expect(dipanggil).toBe(false);
   });
 });
 

@@ -7,6 +7,7 @@
  * \text{…}/\mathrm{…}, simbol umum (\times, \cdot, \div, \le, \approx, \Rightarrow, …), huruf Yunani,
  * spasi (\, \; \quad), \left/\right, \begin{aligned}…\end{aligned} dengan baris "\\".
  * Perintah yang tidak dikenal ditampilkan apa adanya sebagai teks (mtext), tidak pernah sebagai HTML.
+ * Angka bergaya 1{.}000{.}000 digabung menjadi satu angka, dan "Rp" ditampilkan tegak sebagai teks.
  */
 
 export const MAKS_PANJANG_TEX = 2000;
@@ -118,8 +119,15 @@ function tokenisasi(tex) {
       continue;
     }
     if (/\s/.test(c)) { i += 1; continue; }
-    const angka = /^\d+(?:[.,]\d+)*/.exec(tex.slice(i))?.[0];
-    if (angka) { token.push({ j: 'mn', v: angka }); i += angka.length; continue; }
+    // Angka ribuan/desimal, termasuk gaya LaTeX 1{.}000{,}5 → satu <mn> "1.000,5".
+    const angka = /^\d+(?:(?:[.,]|\{[.,]\})\d+)*/.exec(tex.slice(i))?.[0];
+    if (angka) { token.push({ j: 'mn', v: angka.replace(/[{}]/g, '') }); i += angka.length; continue; }
+    // "Rp" tanpa \text{…}: satuan mata uang, bukan perkalian variabel R dan p.
+    if (tex.startsWith('Rp', i) && !/[A-Za-z]/.test(tex[i + 2] ?? '')) {
+      token.push({ j: 'teks', v: 'Rp' });
+      i += 2;
+      continue;
+    }
     if (c === '{') token.push({ j: 'buka' });
     else if (c === '}') token.push({ j: 'tutup' });
     else if (c === '^') token.push({ j: 'sup' });
@@ -239,6 +247,28 @@ function buatPengurai(token) {
  * @param {{ tampil?: boolean }} [opsi] tampil = rumus display (blok)
  * @returns {{ tag: 'math', atribut: object, anak: object[] } | null} null jika tidak bisa diurai
  */
+/**
+ * Pembatas pengatur ukuran: \left( … \right), \bigl[ … \bigr], \left\{ … \right\}, \left| … \right|, dan sejenisnya.
+ * Renderer sudah mengabaikan perintah ini di dalam rumus, tetapi di luar pembatas $ (cadangan) atau di sebelah
+ * pecahan garis miring, perintah itu tampil mentah atau menghalangi konversi. Normalisasi ini hanya membuang
+ * perintah ukurannya dan mempertahankan kurungnya, jadi isi matematika tidak berubah.
+ */
+const POLA_PEMBATAS_UKURAN = new RegExp(
+  String.raw`\\(?:left|right|bigl|bigr|Bigl|Bigr|biggl|biggr|Biggl|Biggr|big|Big|bigg|Bigg)\s*`
+  + String.raw`(\.|[()[\]|]|\\[{}|]|\\(?:langle|rangle|lbrace|rbrace|lvert|rvert|lVert|rVert|vert|Vert|lfloor|rfloor|lceil|rceil)(?![a-zA-Z]))`,
+  'g',
+);
+
+/**
+ * \left( → (, \right) → ), \left. → (kosong); kurung lain yang didukung renderer ([ ], \{ \}, |, \langle \rangle, …)
+ * dipertahankan apa adanya. \leftarrow dan \rightarrow tidak tersentuh.
+ * @param {string} tex
+ * @returns {string}
+ */
+export function normalisasiPembatas(tex) {
+  return String(tex ?? '').replace(POLA_PEMBATAS_UKURAN, (_, pembatas) => (pembatas === '.' ? '' : pembatas));
+}
+
 export function latexKeMathml(tex, { tampil = false } = {}) {
   if (typeof tex !== 'string') return null;
   const sumber = tex.trim();
@@ -259,4 +289,104 @@ export function latexKeMathml(tex, { tampil = false } = {}) {
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Cadangan teks linear untuk browser tanpa MathML (temuan audit S2).
+// Pohon dari latexKeMathml → teks satu baris per baris rumus. Urutan hitung dijaga dengan kurung:
+// pembilang/penyebut majemuk dikurung, dasar/pangkat majemuk dikurung, dan pecahan dikurung jika
+// tepat setelah ÷ atau / atau menempel ke simbol lain (x(1/2)). Hanya teks; tidak ada HTML.
+// ---------------------------------------------------------------------------
+
+/** Tanda yang ditulis tanpa spasi di sekitarnya. */
+const MO_TANPA_SPASI = new Set(['(', ')', '[', ']', '{', '}', '|', '‖', '⟨', '⟩', '⌊', '⌋', '⌈', '⌉', '.', '%', '!', '′', '°']);
+const MO_TANDA_BILANGAN = new Set(['-', '−', '+', '±']);
+const MO_PEMBAGIAN = new Set(['÷', '/']);
+
+/** true jika teks sudah satu kesatuan: kata/bilangan tanpa operator, atau satu kurung yang membungkus semuanya. */
+function teksTunggal(t) {
+  if (/^[\p{L}\p{N}.,%°′]+$/u.test(t)) return true;
+  if (!t.startsWith('(') || !t.endsWith(')')) return false;
+  let dalam = 0;
+  for (let k = 0; k < t.length; k += 1) {
+    if (t[k] === '(') dalam += 1;
+    else if (t[k] === ')') {
+      dalam -= 1;
+      if (dalam === 0 && k < t.length - 1) return false;
+    }
+  }
+  return dalam === 0;
+}
+
+const kurungJikaPerlu = (t) => (teksTunggal(t) ? t : `(${t})`);
+
+/** Tag dasar skrip: x^2 dengan dasar ")" (dari "(…)^2") diperlakukan seperti tanda kurung tutup. */
+const SKRIP = new Set(['msup', 'msub', 'msubsup']);
+const tagEfektif = (s) => (SKRIP.has(s?.tag) ? tagEfektif(s.anak?.[0]) : s?.tag);
+
+/**
+ * Dasar pangkat/indeks. Kurung tutup ")" tidak dikurung lagi: "(3/4)^2" tetap "(3/4)^2".
+ * Spasi di depan dasar dipertahankan: 154 \text{ cm}^{2} → "154 cm^2".
+ */
+function linearDasar(s) {
+  const mentah = linear(s);
+  if (s?.tag === 'mo') return mentah;
+  const spasi = /^\s*/.exec(mentah)[0];
+  return spasi + kurungJikaPerlu(mentah.trim());
+}
+
+function linearBaris(anak) {
+  const isi = anak;
+  let hasil = '';
+  isi.forEach((s, k) => {
+    if (s.tag === 'mo') {
+      const t = s.teks ?? '';
+      const ujung = hasil.trimEnd();
+      const awalUnari = !ujung || /[([{=+\-−×÷⋅±<>≤≥≠≈]$/.test(ujung);
+      if (MO_TANPA_SPASI.has(t)) hasil += t;
+      else if (t === ',' || t === ';' || t === ':') hasil += `${t} `;
+      else if (MO_TANDA_BILANGAN.has(t) && awalUnari) hasil += t;
+      else hasil += ` ${t} `;
+      return;
+    }
+    let teks = linear(s);
+    if (s.tag === 'mfrac') {
+      const sebelum = isi.slice(0, k).reverse().find((x) => x.tag !== 'mspace');
+      const sesudah = isi.slice(k + 1).find((x) => x.tag !== 'mspace');
+      const setelahBagi = sebelum?.tag === 'mo' && MO_PEMBAGIAN.has(sebelum.teks);
+      const menempelKiri = sebelum && sebelum.tag !== 'mo' && sebelum.tag !== 'mn';
+      const menempelKanan = sesudah && tagEfektif(sesudah) !== 'mo';
+      if (setelahBagi || menempelKiri || menempelKanan) teks = `(${teks})`;
+      else if (sebelum?.tag === 'mn') teks = ` ${teks}`; // bilangan campuran: 2 1/2
+    }
+    hasil += teks;
+  });
+  return hasil.replace(/ {2,}/g, ' ').trim();
+}
+
+function linear(s) {
+  if (!s || typeof s !== 'object') return '';
+  const [a, b, c] = s.anak ?? [];
+  switch (s.tag) {
+    case 'mn': case 'mi': case 'mtext': case 'mo': return s.teks ?? '';
+    case 'mspace': return ' ';
+    case 'mfrac': return `${kurungJikaPerlu(linear(a))}/${kurungJikaPerlu(linear(b))}`;
+    case 'msqrt': return `√(${linear(a)})`;
+    case 'mroot': return `√[${linear(b)}](${linear(a)})`;
+    case 'msup': return `${linearDasar(a)}^${kurungJikaPerlu(linear(b))}`;
+    case 'msub': return `${linearDasar(a)}_${kurungJikaPerlu(linear(b))}`;
+    case 'msubsup': return `${linearDasar(a)}_${kurungJikaPerlu(linear(b))}^${kurungJikaPerlu(linear(c))}`;
+    case 'mtable': return (s.anak ?? []).map(linear).join('\n');
+    default: return linearBaris(s.anak ?? []); // math, mrow, mtr, mtd
+  }
+}
+
+/**
+ * Pohon latexKeMathml → teks linear yang setara maknanya (cadangan browser tanpa MathML).
+ * Baris rumus (\\) dipisah "\n". Contoh: \frac{B \times 100}{M \times t} → "(B × 100)/(M × t)".
+ * @param {object|null} pohon
+ * @returns {string}
+ */
+export function mathmlKeTeks(pohon) {
+  return linear(pohon).split('\n').map((b) => b.replace(/ {2,}/g, ' ').trim()).join('\n');
 }

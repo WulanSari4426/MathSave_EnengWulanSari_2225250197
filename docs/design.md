@@ -500,6 +500,41 @@ Nada pesan: menjelaskan, tidak menyalahkan. Hindari kata "Salah!" atau tanda ser
 
 Sesuai KF-15 (H9), **pembahasan lengkap 4 langkah langsung tampil** setelah jawaban latihan diperiksa, baik benar maupun salah. Jika benar, bagian atas berisi "✓ Benar" dan pujian singkat, lalu pembahasan. Jika salah, pesan jenis kesalahan tampil di atas pembahasan. Langkah pembahasan boleh dibuka satu per satu dengan ketukan (seperti contoh 5.4) agar tidak terasa panjang. Tombol "Lihat pembahasan setelah 2 kali salah" dari rancangan lama tidak dipakai lagi.
 
+### 5.7a Jelaskan dengan kata-katamu (F-11, 24 November 2026)
+
+Hanya di layar latihan, dan hanya setelah jawaban **benar**. Tombol sekunder **Jelaskan dengan kata-katamu** muncul di bawah pembahasan, di atas "Coba lagi" dan "Soal berikutnya". Isinya dibuka di lembar dari bawah, sama seperti panel Pahami Soal, sehingga layar soal tetap satu tujuan.
+
+```
+┌────────────────────────────┐
+│ Jelaskan dengan kata-katamu│
+│ Tulis mengapa jawabanmu    │
+│ benar, dengan kata-katamu  │
+│ sendiri. Penjelasan ini    │
+│ tidak dinilai.             │
+│ ┌────────────────────────┐ │
+│ │ (teks soal)            │ │
+│ └────────────────────────┘ │
+│ Penjelasanmu               │
+│ ┌────────────────────────┐ │
+│ │                        │ │
+│ │                        │ │
+│ └────────────────────────┘ │
+│ Paling banyak 500 karakter.│
+│ [ Simpan penjelasan ]      │
+│ [ Tutup ]                  │
+└────────────────────────────┘
+```
+
+- Kotak teks memakai `.isian .isian-panjang`: lebar penuh, tinggi awal dua kali area sentuh, `maxlength="500"`.
+- Isian kosong: "Tulis penjelasanmu dulu." Lebih dari 500 karakter: "Penjelasan paling banyak 500 karakter." Kolom ditandai `aria-invalid`.
+- Setelah tersimpan, muncul "✓ Penjelasanmu tersimpan." dan teks siswa dalam kotak berlatar `--warna-utama-muda`. Membuka lembar lagi untuk soal yang sama menampilkan teks itu, bukan kolom baru.
+- **Penjelasan dari sesi sebelumnya (26 November 2026):** saat lembar dibuka, aplikasi lebih dulu memeriksa penjelasan milik siswa untuk soal itu ("Memeriksa penjelasanmu…", api.md 3.11a).
+  - Jika ada, lembar menampilkan keterangan "Kamu sudah pernah menulis penjelasan untuk soal ini. Penjelasan ini tidak dinilai." dan kotak berjudul **Penjelasanmu sebelumnya**, tanpa kolom isian dan tanpa tombol simpan, agar tidak ada duplikat.
+  - Jika belum ada, kolom isian tampil seperti biasa.
+  - Jika gagal dibaca (misalnya internet putus), lembar menampilkan kotak galat dengan "Coba lagi", bukan kolom isian.
+  - Penjelasan lama hanya dibaca di lembar ini, yaitu setelah jawaban benar. Penjelasan **tidak** ditampilkan di layar soal sebelum siswa menjawab, karena isinya bisa memuat hasil hitungan.
+- Tidak ada skor, tidak ada animasi, dan tidak ada warna baru.
+
 ### 5.8 Simulasi
 
 ```
@@ -965,6 +1000,7 @@ Halaman penilai memakai tema yang sama (design.md bagian 2). Layar ini dipakai o
 | Bilah kemajuan | Kartu langkah, beranda | Satu warna, tanpa animasi |
 | Kolom angka | Soal, simulasi | Label di atas, satuan di samping, contoh format di bawah |
 | Panel Pahami Soal | Soal | Lembar dari bawah |
+| Panel Jelaskan dengan kata-katamu (F-11) | Soal latihan, setelah jawaban benar | Lembar dari bawah, kotak teks `.isian-panjang` (5.7a) |
 | Kotak petunjuk | Soal latihan saja | Menampilkan "Petunjuk n dari 3" (KF-15) |
 | Kotak umpan balik | Soal | Ikon + teks + warna status |
 | Navigasi bawah | Beranda, Belajar, Latihan, Riwayat | Ikon garis dua lapis + teks, pil mint pada menu aktif (bagian 4) |
@@ -1047,7 +1083,7 @@ Jika lama menabung lebih dari 24 bulan, tumpukan dikelompokkan per tahun.
 |---|---|
 | Sapa dengan "kamu" | "Coba hitung bunganya." |
 | Kalimat pendek, satu ide | "Ubah bulan ke tahun dulu." |
-| Istilah dan simbol konsisten (KF-03, PRD F-02) | Modal awal (M), besar bunga (B), suku bunga per tahun (p), lama menabung (t, dalam tahun), jumlah tabungan akhir (A). Rumus ditulis B = M × (p/100) × t dan A = M + B, tidak pernah "p%". Simbol A selalu disertai istilahnya agar tidak tertukar dengan huruf opsi A–D di kuis. |
+| Istilah dan simbol konsisten (KF-03, PRD F-02) | Modal awal (M), besar bunga (B), suku bunga per tahun (p), lama menabung (t, dalam tahun), jumlah tabungan akhir (A). Rumus ditulis B = M × (p/100) × t dan A = M + B, tidak pernah "p%". Simbol A selalu disertai istilahnya agar tidak tertukar dengan huruf opsi A–D di kuis. **Tampilan pecahan (19 November 2026):** data tetap ditulis dengan garis miring, tetapi di layar pecahan sederhana (p/100, 8/12, 73/365, B/(M × p)) ditampilkan bertingkat seperti di buku, dengan pembilang di atas dan penyebut di bawah. Ini berlaku di materi, contoh, pembahasan, petunjuk, opsi dan pesan kuis, simulasi, serta Tutor AI (`src/logika/pecahanRumus.js` + MathML). Teks seperti km/jam, tanggal, dan nomor soal tidak diubah. |
 | Umpan balik menjelaskan, tidak menghakimi | "Belum tepat. Lama menabung dalam bulan…" |
 | Tombol berupa kata kerja | "Periksa", "Lanjut", "Coba lagi", "Minta petunjuk" |
 | Pujian secukupnya | "Benar! Kamu sudah mengubah satuan waktu dengan tepat." |

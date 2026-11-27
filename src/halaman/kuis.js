@@ -12,7 +12,7 @@
 import {
   el, kepalaHalaman, tombol, tautanTombol, kotakGalat, teksMemuat, isiUlang,
 } from '../komponen/elemen.js';
-import { daftarPembahasan } from '../komponen/blokMateri.js';
+import { daftarPembahasan, teksRumus } from '../komponen/blokMateri.js';
 import { buatLembar } from '../komponen/lembar.js';
 import {
   mulaiKuis, statusKuis, selesaikanKuis, simpanJawabanKuis,
@@ -334,7 +334,7 @@ function jalankanSesi(isi, paket, masihAktif) {
           },
         },
         el('span', { className: 'opsi-huruf', teks: o.huruf }),
-        el('span', { className: 'opsi-teks', teks: o.teks }),
+        teksRumus('span', o.teks, { className: 'opsi-teks' }),
         el('span', { className: 'opsi-tanda', 'aria-hidden': 'true', teks: dipilih ? '●' : '' }));
         grup.append(el('li', {}, b));
       }
@@ -620,7 +620,7 @@ function rincianSoal(r, satuan) {
       const tanda = [o.kunci ? '✓ Benar' : '', o.id === r.opsi_dipilih ? '← Kamu' : ''].filter(Boolean).join(' ');
       return el('li', { className: 'opsi', 'aria-checked': o.id === r.opsi_dipilih ? 'true' : 'false' },
         el('span', { className: 'opsi-huruf', teks: o.huruf }),
-        el('span', { className: 'opsi-teks', teks: o.teks }),
+        teksRumus('span', o.teks, { className: 'opsi-teks' }),
         el('span', { className: `opsi-tanda ${o.kunci ? 'label-benar' : ''}`, teks: tanda }));
     })));
     if (!r.opsi_dipilih) isi.append(el('p', { teks: 'Kamu tidak memilih jawaban.' }));
@@ -633,7 +633,7 @@ function rincianSoal(r, satuan) {
   if (r.status === 'salah') {
     isi.append(el('div', { className: 'umpan-balik umpan-salah' },
       el('span', { className: 'umpan-ikon', 'aria-hidden': 'true', teks: '✕' }),
-      el('span', { teks: r.pesan ?? 'Jawabanmu belum tepat. Coba periksa lagi perhitunganmu langkah demi langkah.' })));
+      teksRumus('span', r.pesan ?? 'Jawabanmu belum tepat. Coba periksa lagi perhitunganmu langkah demi langkah.')));
   }
   isi.append(daftarPembahasan(r.pembahasan));
 

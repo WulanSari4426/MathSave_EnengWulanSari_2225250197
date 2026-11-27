@@ -51,6 +51,26 @@ describe('Struktur materi (PRD F-02, F-03)', () => {
     }
   });
 
+  // Perencanaan / memilih rumus (KB-02, F-03; PRD bagian 3 "Memilih rumus yang tepat": panduan "Apa yang ditanya?"
+  // dan rumus invers terpisah di M5; PRD 3A.1 "2. Rencanakan"). Menjaga isi yang sudah ada, tidak menambah isi.
+  test('panduan memilih rumus ada: M4 bunga atau tabungan akhir, M5 tabel rumus invers, M6 kartu Rencanakan', () => {
+    const kartu = (id, judul) => MATERI[id].kartu.find((k) => k.judul === judul);
+    const m4 = kartu('M4', 'Bunga atau tabungan akhir?');
+    expect(m4.teks.join(' ')).toMatch(/yang dicari B[\s\S]*jumlah tabungan akhir \(A\)/);
+    const m5 = MATERI.M5.kartu.find((k) => k.tabel?.kepala.join() === 'Dicari,Rumus');
+    expect(m5.tabel.baris.map(([, rumus]) => rumus.split('=')[0].trim())).toEqual(['M', 'M', 'B', 'p', 't']);
+    expect(kartu('M5', 'Langkah memilih rumus').teks.join(' ')).toMatch(/yang ditanya[\s\S]*Pilih rumus/);
+    expect(kartu('M6', '2. Rencanakan').teks.join(' ')).toMatch(/Pilih rumus yang sesuai dengan yang ditanya[\s\S]*ubah dulu ke tahun/);
+  });
+
+  test('langkah Rencanakan setiap contoh menuliskan rumus yang dipakai', () => {
+    for (const id of URUTAN_SUB_MATERI) {
+      for (const c of MATERI[id].contoh) {
+        expect(c.langkah[1].baris.join(' '), `${id} ${c.judul}`).toMatch(/\b[BMApt]\s*=/);
+      }
+    }
+  });
+
   test('setiap contoh punya 4 langkah tetap dan diakhiri Periksa', () => {
     for (const id of URUTAN_SUB_MATERI) {
       for (const c of MATERI[id].contoh) {

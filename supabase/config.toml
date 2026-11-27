@@ -1,11 +1,15 @@
 ﻿[functions.daftar-pertama]
 entrypoint = "./functions/daftar-pertama/index.js"
+verify_jwt = false
 
 [functions.masuk-kode]
 entrypoint = "./functions/masuk-kode/index.js"
+verify_jwt = false
 
 [functions.atur-pin-baru]
 entrypoint = "./functions/atur-pin-baru/index.js"
+verify_jwt = false
 
 [functions.tutor-ai]
 entrypoint = "./functions/tutor-ai/index.js"
+verify_jwt = true

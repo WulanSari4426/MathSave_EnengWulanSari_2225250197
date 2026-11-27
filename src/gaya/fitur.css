@@ -555,6 +555,11 @@
   font-size: var(--ukuran-isi);
 }
 
+/* Pecahan garis miring di teks jawaban (rumusMathml.js): ukurannya mengikuti teks, seperti rumus inline */
+.tutor-isi .pecahan-sebaris math {
+  font-size: 1em;
+}
+
 .tutor-isi code {
   font-family: ui-monospace, 'Cascadia Mono', 'Roboto Mono', monospace;
   font-size: var(--ukuran-keterangan);

@@ -25,6 +25,7 @@ Dokumen ini mendefinisikan antarmuka antara frontend dan Supabase, serta fungsi 
 | `ringkasan_kemajuan` | RPC | F-10 | Siswa |
 | `riwayat_belajar` | RPC | F-10 | Siswa |
 | `simpan_penjelasan` | RPC | F-11 | Siswa |
+| `penjelasan_siswa` (SELECT langsung, `ambilPenjelasanSaya`) | Tabel + RLS milik sendiri | F-11 | Siswa (bagian 3.11a) |
 | `mulai_tes`, `simpan_jawaban_tahap`, `selesaikan_tes`, `ambil_hasil_tes` | RPC | F-12 (PP-01 sampai PP-10) | Siswa |
 | `nilai-tes` | Edge Function (dipanggil server) | F-12 (PP-05, PP-07, PP-09) | Server, bukan siswa |
 | `profil_penilai`, `ambil_antrean_penilaian`, `ambil_tahap_untuk_dinilai`, `simpan_nilai_manual` | RPC | F-12 (PT-03, PT-08, PT-14, PT-15) | **Penilai**: guru dan peneliti, tidak pernah siswa |
@@ -279,7 +280,21 @@ Diputuskan pengembang 12 November 2026. Alur tampilan tidak berubah: daftar deng
 - **Galat Supabase Auth:** dikenali lewat `error.code`/status, bukan teks pesan. `invalid_credentials` (atau 400 tanpa kode) = PIN salah dan dihitung gagal. **429 / `over_request_rate_limit`** = layanan sibuk → 503 `LAYANAN_SIBUK`, **tidak** dihitung gagal. Galat lain → 500 `GALAT_SERVER`, tidak dihitung gagal.
 - **Kunci API Edge Function:** `SUPABASE_SECRET_KEYS` / `SUPABASE_PUBLISHABLE_KEYS` (kunci `default`) dipakai lebih dulu, dengan cadangan `SUPABASE_SERVICE_ROLE_KEY` / `SUPABASE_ANON_KEY`.
 - **Header dari frontend:** kunci publik `sb_publishable_` dikirim **hanya** di header `apikey`. `Authorization` tidak dikirim, karena kunci itu bukan JWT (dokumentasi Supabase "Securing Edge Functions" dan "API keys", diperiksa 12 November 2026).
-- **`verify_jwt` tetap bawaan (`true`)**, dan `supabase/config.toml` tidak diubah. Menurut dokumentasi resmi, pemeriksaan platform tetap menerima kunci publishable/secret di header `apikey` atau `Authorization`. Jadi tidak ada alasan teknis terverifikasi untuk mematikannya. Pemeriksaan ini **bukan** autentikasi siswa (kunci publik bisa dibaca siapa pun), sehingga pengamannya tetap di dalam fungsi: kode kelas, kunci per username, batas IP, aturan PIN, dan kode reset sekali pakai. Jika uji di proyek asli membuktikan permintaan ditolak 401 oleh platform, keputusan ini ditinjau ulang.
+- **`verify_jwt` (keputusan final pengembang, 23 November 2026).** Nilainya ditulis eksplisit di `supabase/config.toml`:
+
+  | Fungsi | `verify_jwt` | Alasan |
+  |---|---|---|
+  | `daftar-pertama`, `masuk-kode`, `atur-pin-baru` | `false` | Endpoint **sebelum autentikasi**: siswa belum punya sesi, jadi belum ada JWT pengguna yang bisa diperiksa |
+  | `tutor-ai` | `true` | Hanya untuk siswa yang sudah masuk (bagian 2f) |
+
+  - `verify_jwt = false` berarti **gateway Supabase tidak memverifikasi JWT** sebelum meneruskan permintaan ke fungsi. Siapa pun dapat memanggil ketiga fungsi login.
+  - Kunci publik (`sb_publishable_`/anon) **bukan autentikasi pengguna**. Kunci itu ada di frontend dan bisa dibaca siapa pun, jadi tidak boleh dianggap sebagai pengganti pengamanan internal.
+  - Perlindungan ketiga fungsi login sepenuhnya di dalam fungsi:
+    - validasi masukan;
+    - kode kelas, PIN, dan kode reset sekali pakai;
+    - *secret* server (`RAHASIA_KODE`, `KODE_KELAS_HASH`, kunci *secret*) yang tidak pernah keluar ke frontend;
+    - pembatasan percobaan: kunci bertingkat per username, batas gagal login per IP, dan batas pendaftaran per IP.
+  - Pernyataan sebelumnya ("`verify_jwt` tetap bawaan `true`, `config.toml` tidak diubah", 12 November 2026) tidak berlaku lagi.
 
 ### 2e.7 Skrip pengelola (Fase 5A Tahap 4)
 
@@ -321,7 +336,7 @@ Header (diisi otomatis oleh `supabase.functions.invoke`):
 - `apikey: {kunci publik}`
 - `Content-Type: application/json`
 
-Menurut konfigurasi di `supabase/config.toml`, `verify_jwt` bernilai `true`. Kunci ini tidak ditulis eksplisit; `config.toml` hanya mengatur `entrypoint`, sehingga nilai bawaan Supabase yang berlaku. Konfigurasi ini belum tentu sama dengan pengaturan yang dipakai saat deployment.
+`verify_jwt = true` ditulis eksplisit untuk `tutor-ai` di `supabase/config.toml` (keputusan 23 November 2026, bagian 2e.8): gateway memverifikasi JWT sebelum fungsi berjalan, lalu fungsi tetap memverifikasi siswa sendiri (Auth + `ambil_profil`). Pengaturan di proyek yang sudah ter-*deploy* perlu dicocokkan dengan berkas ini saat deployment berikutnya.
 
 ```json
 {
@@ -382,8 +397,10 @@ Parameter `models` (cadangan otomatis milik OpenRouter) **tidak** dipakai.
 | `JEDA_MAKS_MS` | 3.000 | Jika `retry_after` lebih lama dari ini, putaran 2 dilewati |
 
 Bagaimana kegagalan ditangani:
-- **Pindah ke model berikutnya:** 429, 404, 5xx, waktu habis, dan jawaban kosong.
-- **Berhenti tanpa mencoba cadangan:** 401/402/403 (masalah kunci atau akun).
+- **Pindah ke model berikutnya:** 429 kapasitas penyedia atau batas laju lain (`TUTOR_AI_SIBUK`), 404, 5xx, waktu habis, dan jawaban kosong.
+- **Berhenti tanpa mencoba cadangan dan tanpa putaran ulang:**
+  - 401/402/403 (masalah kunci atau akun);
+  - 429 yang pesannya memuat `free-models-per-day` (`TUTOR_AI_KUOTA_HABIS`, sejak 19 November 2026). Kuota harian model gratis berlaku untuk seluruh akun OpenRouter, sehingga model lain pasti ikut ditolak.
 - **Jika semua model gagal**, kode yang dikirim dipilih dengan urutan `TUTOR_AI_SIBUK` (jika ada 429), lalu `TUTOR_AI_LAMBAT`, lalu galat terakhir.
 - OpenRouter bisa membalas HTTP 200 yang berisi objek `error`; respons itu tetap diperlakukan sebagai galat.
 
@@ -394,6 +411,10 @@ Bagaimana kegagalan ditangani:
 ```
 
 `model` berisi model yang benar-benar menjawab. Jawaban model tidak diubah server selain dirapikan dengan `trim()`.
+
+**Format `answer` (19 November 2026, PRD F-13).** `PROMPT_TUTOR` meminta Markdown dengan rumus LaTeX: rumus dan setiap langkah hitung di baris tersendiri `$$…$$`, rumus pendek dalam kalimat `$…$`, dan hanya perintah `\frac`, `\times`, `\div`, `\sqrt`, serta `\text`. Frontend merendernya sebagai MathML (`markdownTutor.js` → `latexKeMathml.js` → `isiTutor.js`). Server tidak memeriksa atau mengubah format. Jika model lupa pembatas, frontend tetap merender sebagai rumus: perintah rumus tanpa `$`, rumus di dalam tanda petik terbalik, dan blok `latex`/`math`. Sejak 20 November 2026, `\left`/`\right` (juga `\bigl`/`\bigr` dan sejenisnya) dinormalkan menjadi kurung biasa oleh `normalisasiPembatas` di `latexKeMathml.js`. Contohnya, `\left(1 + \frac{p}{100}\right)^t` ditampilkan sama dengan `(1 + \frac{p}{100})^t`, termasuk di luar pembatas `$`. Prompt tetap melarang perintah ini.
+
+Sejak 23 November 2026, penyelesaian soal hitungan di `answer` ditulis dengan judul langkah "Pahami:", "Rencanakan:", "Hitung:", dan "Periksa:" sebagai teks biasa. Server dan frontend tidak memproses judul itu secara khusus, dan kontrak respons tidak berubah.
 
 **Kode galat** (badan: `{ "kode_galat": "..." }`)
 
@@ -406,7 +427,8 @@ Bagaimana kegagalan ditangani:
 | 400 | `PESAN_TIDAK_VALID` | Peran/isi pesan tidak sah | "Pesanmu belum bisa dikirim. Coba tulis ulang." |
 | 400 | `PESAN_TERAKHIR_HARUS_DARI_SISWA` | Pesan terakhir bukan dari `user` | pesan bawaan |
 | 405 | `METODE_TIDAK_DIDUKUNG` | Bukan `POST` | — |
-| 429 | `TUTOR_AI_SIBUK` | Model gratis terkena batas laju (biasanya kapasitas bersama penyedia) | "Tutor AI sedang ramai. Tunggu sebentar, lalu coba lagi." |
+| 429 | `TUTOR_AI_SIBUK` | Model gratis terkena batas laju: kapasitas bersama penyedia, atau 429 lain selain kuota harian (termasuk `free-models-per-min`). Cadangan dan putaran ulang tetap berjalan | "Tutor AI sedang ramai. Tunggu sebentar, lalu coba lagi." |
+| 429 | `TUTOR_AI_KUOTA_HABIS` | Kuota harian model gratis akun OpenRouter habis (pesan memuat `free-models-per-day`). Cadangan dan putaran ulang **tidak** dicoba | "Kuota Tutor AI hari ini sudah habis. Coba lagi besok, ya." |
 | 500 | `KONFIGURASI_SERVER_BELUM_LENGKAP` | *Secret* kosong, kunci OpenRouter ditolak (401/402/403), atau daftar model tidak sah | pesan bawaan |
 | 500 | `GALAT_SERVER` | Galat tak terduga | pesan bawaan |
 | 502 | `MODEL_TIDAK_TERSEDIA` | 404 dari OpenRouter (model hilang atau ditolak pengaturan privasi akun) | pesan bawaan |
@@ -843,6 +865,40 @@ Aktivitas latihan dikelompokkan per sub-bab dan tingkat dalam satu hari. Setiap 
 `p_isi` maksimal 500 karakter. Hanya bisa disimpan untuk soal yang sudah pernah dijawab benar oleh siswa.
 
 > **Status (diperiksa 18 November 2026):** fungsi ini sudah ada di database (migrasi `…0003`), tetapi **belum dipanggil** dari frontend. Belum ada pembungkus di `src/layanan/api.js` maupun antarmuka F-11. Lihat PRD 3A.5 (RMT-R04).
+>
+> **Status (24 November 2026):** dipanggil dari layar latihan lewat `simpanPenjelasan(soalId, isi)` di `src/layanan/api.js`, hanya setelah jawaban benar (PRD F-11, design.md 5.7a). Sudah ada di kode dan lulus tes kontrak lokal (PGlite), **belum di-deploy**. Fungsi SQL dan haknya tidak berubah.
+> - Perangkat memeriksa lebih dulu (`periksaIsiPenjelasan` di `src/logika/latihan.js`): spasi di awal/akhir dibuang, isi tidak boleh kosong, dan maksimal 500 karakter.
+> - Galat ditampilkan dengan pesan bagian 4, misalnya `INPUT_TIDAK_VALID` → "Ada isian yang belum sesuai."
+> - Belum ada RPC untuk membaca kembali penjelasan. Sejak 26 November 2026, pembacaan kembali memakai SELECT langsung (bagian 3.11a).
+>
+> **Hak tulis (migrasi `20261126000001`, 26 November 2026, sudah diterapkan di production):** RPC ini adalah **satu-satunya** cara siswa menambah penjelasan. Hak INSERT langsung `authenticated` ke `penjelasan_siswa` dan kebijakan `penjelasan_tambah_milik_sendiri` dicabut, karena INSERT langsung lewat REST bisa melewati aturan "soal sudah pernah dijawab benar". RPC tetap bisa menyimpan karena `SECURITY DEFINER` milik `postgres` (pemilik tabel). Hak EXECUTE fungsi ini tidak berubah.
+>
+> **Status production:** migrasi sudah diterapkan ke project Supabase `icpbxvxhxtqonhojhdpq` (dicatat 27 November 2026). Hasil verifikasi di production:
+> - `authenticated`: SELECT diizinkan; INSERT, UPDATE, dan DELETE ditolak.
+> - `anon` dan `PUBLIC` tidak memiliki hak akses tabel.
+> - Kebijakan yang tersisa hanya SELECT milik sendiri (`penjelasan_baca_milik_sendiri`).
+> - RLS aktif.
+> - RPC `simpan_penjelasan` tetap `SECURITY DEFINER`; EXECUTE untuk `authenticated` tetap ada, `anon` tidak.
+>
+> Pengujian perilaku lewat aplikasi dengan akun uji non-penelitian sudah dilakukan (hasil dilaporkan pengembang 27 November 2026). Lulus: simpan dan baca ulang, privasi antarakun, batas 500 karakter, isian kosong dan hanya spasi ditolak, karakter khusus, dan tampilan 360 px. Hasil uji penggantian penjelasan belum dapat dikonfirmasi; desain dan kode tidak diubah (task.md Fase 12).
+
+### 3.11a Membaca kembali penjelasan milik sendiri (F-11, SELECT langsung, bukan RPC)
+
+Sejak 26 November 2026, `ambilPenjelasanSaya(soalId)` di `src/layanan/api.js` membaca tabel `penjelasan_siswa` langsung:
+
+```js
+supabase.from('penjelasan_siswa')
+  .select('isi, dibuat_pada')
+  .eq('soal_id', soalId)
+  .order('dibuat_pada', { ascending: false })
+  .limit(1)
+```
+
+- **Tanpa migrasi dan tanpa RPC baru.** Memakai hak `SELECT` untuk `authenticated` dan kebijakan RLS `penjelasan_baca_milik_sendiri` (`siswa_id = id_siswa_saya()`) dari migrasi `…0002`. Migrasi `20261126000001` hanya mengubah hak tulis: hak INSERT langsung `authenticated` dicabut, kebijakan INSERT `penjelasan_tambah_milik_sendiri` dihapus, dan hak `anon`/`PUBLIC` yang memang sudah kosong dipastikan tetap kosong. Hak SELECT `authenticated` dan kebijakan baca `penjelasan_baca_milik_sendiri` tidak diubah. Hak dan kebijakan ini sudah diperiksa sama di Supabase production (26 November 2026, kueri katalog baca saja).
+- **Frontend hanya memfilter `soal_id`.** `siswa_id` tidak pernah dikirim; RLS yang membatasi ke penjelasan milik siswa yang sedang masuk. Siswa lain selalu mendapat hasil kosong.
+- Jika pernah tersimpan lebih dari sekali, yang terbaru yang dikembalikan. Baris lama tidak diubah atau dihapus.
+- **Keluaran:** `{ ok: true, data: { isi, dibuat_pada } }`, `{ ok: true, data: null }` (belum ada penjelasan), atau `{ ok: false, kode_galat }`. Galat jaringan → `GALAT_JARINGAN`; galat lain → kode bagian 4 atau `GALAT_SERVER`; tanpa klien → `BELUM_TERHUBUNG`; `soalId` kosong/bukan teks → `INPUT_TIDAK_VALID` tanpa kueri. Fungsi ini tidak pernah melempar galat.
+- Tabel `soal` tetap tidak dibaca langsung (AGENTS.md §7). Teks soal diambil dari soal latihan yang sedang dikerjakan.
 
 **Keluaran:** `{ "ok": true }`
 
@@ -1033,6 +1089,38 @@ Daftar koreksi suatu tahapan (skor lama → baru, alasan, `nama_tampilan` penila
 |---|---|---|
 | `TES_SUDAH_SELESAI` | Tes jenis itu sudah diselesaikan (PP-03) | "Kamu sudah menyelesaikan tes ini." |
 | `TES_TIDAK_DITEMUKAN` | `p_hasil_tes_id` bukan milik siswa | "Tes tidak ditemukan." |
+
+### 3.14 View rekap kuis untuk peneliti (bukan RPC, migrasi `20261113000001`)
+
+Dua *view* untuk membaca dan mengekspor (CSV) nilai kuis lewat **dasbor Supabase** (Table Editor/SQL Editor), sesuai PP-10 dan F-07.
+
+**Hak akses.** Hanya peran pemilik `postgres` yang dipakai dasbor. Hak `public`, `anon`, `authenticated` (siswa dan guru), dan `service_role` dicabut, dan tidak ada `GRANT`. Frontend, Edge Function, dan skrip **tidak** membaca view ini, dan tidak ada RPC untuknya. View tidak memuat `auth_user_id`, PIN, token, atau hash. View memuat `siswa_id`, `username`, dan kelas, sehingga **tidak boleh** ditampilkan kepada penilai (PT-15).
+
+| View | Satu baris untuk | Kolom utama |
+|---|---|---|
+| `v_rekap_kuis` | setiap siswa (termasuk yang belum kuis) | `siswa_id`, `username`, `kelas`, `kelas_jenjang`, `siswa_aktif`, `status_kuis`, `jumlah_percobaan`, `nilai_tertinggi`, lalu per percobaan (`p1_…`, `p2_…`): `sesi_id`, `skor`, `jumlah_benar`, `jumlah_salah`, `jumlah_tidak_dijawab`, `mulai_pada`, `selesai_pada`, `durasi_detik`, `cara_selesai` |
+| `v_rekap_sesi_kuis` | setiap sesi kuis | `sesi_kuis_id`, `siswa_id`, `username`, `kelas`, `kelas_jenjang`, `percobaan_ke`, `skor`, `nilai_tertinggi_siswa`, `jumlah_benar`, `jumlah_salah`, `jumlah_tidak_dijawab`, `mulai_pada`, `selesai_pada`, `durasi_detik`, `cara_selesai`, `status_sesi`, `hasil_dilihat`, `siswa_aktif` |
+
+**Makna kolom yang wajib diperhatikan:**
+
+- `jumlah_salah = 20 − jumlah_benar`, **sudah mencakup soal yang tidak dijawab** (sama dengan `selesaikan_kuis`, bagian 3.8). Jangan menjumlahkan `jumlah_salah` dengan `jumlah_tidak_dijawab`. Banyak soal yang dijawab tetapi salah = `jumlah_salah − jumlah_tidak_dijawab`.
+- `jumlah_tidak_dijawab` menghitung soal tanpa jawaban yang diterima server sebelum `batas_waktu`.
+- Metrik percobaan (`skor`, `jumlah_*`, `durasi_detik`) berisi `null` selama sesi belum selesai. `nilai_tertinggi` hanya dari percobaan yang sudah selesai.
+- Sesi yang sudah lewat `batas_waktu` tetapi belum ditutup server (siswa belum membuka aplikasi lagi) ditandai **`kedaluwarsa_belum_ditutup`** di kedua view. Skornya baru ada setelah server menutup sesi.
+
+| `status_kuis` (`v_rekap_kuis`) | Arti |
+|---|---|
+| `belum_mulai` | Belum ada sesi kuis |
+| `sedang_berjalan` | Ada sesi terbuka yang masih dalam batas waktu |
+| `kedaluwarsa_belum_ditutup` | Ada sesi terbuka yang sudah lewat batas waktu |
+| `selesai_1_percobaan` | Percobaan 1 selesai, percobaan 2 belum dimulai |
+| `selesai_2_percobaan` | Percobaan 2 selesai |
+
+| `status_sesi` (`v_rekap_sesi_kuis`) | Arti |
+|---|---|
+| `berlangsung` | Sesi terbuka dalam batas waktu |
+| `kedaluwarsa_belum_ditutup` | Sesi terbuka yang sudah lewat batas waktu |
+| `selesai` | Sesi sudah ditutup (`cara_selesai` = `siswa` atau `waktu_habis`) |
 
 ---
 

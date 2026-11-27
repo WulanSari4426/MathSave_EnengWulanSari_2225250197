@@ -92,10 +92,12 @@ MathSave_EnengWulanSari_2225250197/
 │   │   ├── kuis.js
 │   │   └── riwayat.js
 │   ├── komponen/             # tombol, kartu, panel Pahami Soal, petunjuk, logo Lanora (logo.js), dll.
+│   │                         # rumusMathml.js: pembangun MathML bersama (Tutor AI, materi, latihan, kuis, simulasi)
 │   ├── logika/
 │   │   ├── galat.js          # GalatMasukan: galat masukan dengan kode & pesan Indonesia
 │   │   ├── bungaTunggal.js   # semua rumus (murni, tanpa DOM)
 │   │   ├── parserAngka.js    # "Rp1.200.000" → 1200000
+│   │   ├── pecahanRumus.js   # tampilan: pecahan garis miring (p/100, 8/12) → \frac, tanpa mengubah data
 │   │   └── diagnosis.js      # menghitung nilai pola kesalahan
 │   ├── data/
 │   │   └── materi.js         # isi kartu langkah & contoh soal sub-bab P0, M1–M6
@@ -843,7 +845,7 @@ Catatan: siswa satu sekolah sering berbagi satu IP publik (Wi-Fi sekolah). Karen
 | percobaan_jawaban | SELECT miliknya, **kecuali** baris kuis yang sesinya belum dikumpulkan (kolom `benar` akan membocorkan kunci selama kuis, F-07 aturan 8) | INSERT hanya lewat `periksa_jawaban` |
 | sesi_kuis | SELECT miliknya | Dibuat/diubah lewat RPC |
 | kemajuan_materi | SELECT miliknya | Diubah lewat RPC |
-| penjelasan_siswa | SELECT, INSERT miliknya | |
+| penjelasan_siswa | SELECT miliknya (kebijakan `penjelasan_baca_milik_sendiri`) | INSERT **hanya** lewat RPC `simpan_penjelasan`, yang memeriksa soal sudah pernah dijawab benar. Sejak migrasi `20261126000001`, hak INSERT langsung `authenticated` dan kebijakan `penjelasan_tambah_milik_sendiri` dicabut. Sebelumnya, INSERT langsung lewat REST bisa melewati aturan itu (audit 26 November 2026). Migrasi ini sudah diterapkan ke project Supabase production `icpbxvxhxtqonhojhdpq` (dicatat 27 November 2026). Verifikasi di production: `authenticated` hanya SELECT (INSERT/UPDATE/DELETE ditolak), `anon` dan `PUBLIC` tanpa hak tabel, kebijakan yang tersisa hanya `penjelasan_baca_milik_sendiri`, RLS aktif, dan RPC `simpan_penjelasan` tetap `SECURITY DEFINER` dengan EXECUTE untuk `authenticated` (bukan `anon`). Tidak ada UPDATE/DELETE; `anon` dan `PUBLIC` tanpa hak |
 | percobaan_masuk | Tidak ada akses | Hanya *service role* |
 | kelas *(Fase 5A)* | Tidak ada akses langsung | Hanya lewat fungsi `service_role` (`daftar_kelas_aktif`, `kelola_kelas_*`). Siswa menerima daftar kelas lewat `daftar-pertama` setelah kode kelas benar. |
 | percobaan_daftar *(Fase 5A)* | Tidak ada akses | Hanya *service role* (batas U9) |
@@ -860,6 +862,7 @@ Catatan: siswa satu sekolah sering berbagi satu IP publik (Wi-Fi sekolah). Karen
 | v_koreksi_skor | Tidak ada akses untuk siswa dan guru | Hanya peneliti (PT-17 H2–H3) |
 | kisi_kisi_kuis | Tidak ada akses langsung | Dibaca oleh RPC `mulai_kuis` (`SECURITY DEFINER`) |
 | sesi_kuis_soal | Tidak ada akses langsung | Ditulis dan dibaca hanya lewat RPC kuis. Soal tetap dikirim lewat bentuk "soal publik" tanpa kunci. |
+| v_rekap_kuis, v_rekap_sesi_kuis *(migrasi `20261113000001`)* | Tidak ada akses untuk siswa, guru, maupun `service_role` | Hanya peran pemilik `postgres` (dasbor Supabase: Table Editor/SQL Editor) untuk rekap kuis peneliti (PP-10, F-07). Semua hak `public`, `anon`, `authenticated`, dan `service_role` dicabut; tidak ada `GRANT`. Edge Function dan skrip tidak membaca view ini. Isi kolom dan aturan makna: api.md bagian 3.14. |
 
 Peran `anon` tidak mendapat akses ke tabel mana pun.
 

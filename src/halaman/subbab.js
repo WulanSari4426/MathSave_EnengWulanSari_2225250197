@@ -8,7 +8,7 @@
  * di perangkat agar bisa dilanjutkan (kenyamanan, bukan data resmi).
  */
 import { el, kepalaFokus, tombol, tautanTombol, bilahKemajuan, isiUlang } from '../komponen/elemen.js';
-import { isiKartu, kotakRumus, blokLangkah } from '../komponen/blokMateri.js';
+import { isiKartu, kotakRumus, blokLangkah, teksRumus } from '../komponen/blokMateri.js';
 import { MATERI, URUTAN_SUB_MATERI, SUB_MATERI_LATIHAN, susunLayar } from '../data/materi.js';
 import { periksaIsianMateri, PESAN_FORMAT_ANGKA } from '../logika/periksaIsian.js';
 import { simpanKemajuan } from '../layanan/api.js';
@@ -190,7 +190,7 @@ export function tampilkan(wadah, { subMateri }) {
         umpanBalik(benar ? 'benar' : 'salah',
           benar ? 'Benar! Kamu sudah menyelesaikan sub-bab ini.' : 'Belum tepat. Baca pembahasannya, lalu coba lagi.'),
         el('div', { className: 'pembahasan' }, el('h3', { teks: 'Pembahasan' }),
-          ...soal.pembahasan.map((b) => el('p', { teks: b }))),
+          ...soal.pembahasan.map((b) => teksRumus('p', b))),
       );
       await tandaiSelesai();
     });

@@ -9,15 +9,15 @@
  * Rumus ditampilkan sebagai MathML bawaan browser (tanpa pustaka tambahan).
  */
 import { uraiMarkdown } from '../logika/markdownTutor.js';
-import { latexKeMathml, TAG_MATHML } from '../logika/latexKeMathml.js';
+import { latexKeMathml, normalisasiPembatas } from '../logika/latexKeMathml.js';
+import { garisMiringKeFrac } from '../logika/pecahanRumus.js';
+import { NS_MATHML, simpulRumus, teksDenganPecahan } from './rumusMathml.js';
 
-export const NS_MATHML = 'http://www.w3.org/1998/Math/MathML';
+export { NS_MATHML };
 export const TAG_HTML = Object.freeze([
   'div', 'p', 'h3', 'strong', 'em', 'code', 'pre', 'br', 'ul', 'ol', 'li',
   'table', 'thead', 'tbody', 'tr', 'th', 'td', 'blockquote', 'hr', 'span',
 ]);
-const TAG_MATHML_SET = new Set(TAG_MATHML);
-const POLA_LEBAR = /^\d+(\.\d+)?em$/;
 
 function buatPerender(dok) {
   function elemen(tag, kelas) {
@@ -27,23 +27,18 @@ function buatPerender(dok) {
     return e;
   }
 
-  function mathml(simpul) {
-    if (!TAG_MATHML_SET.has(simpul.tag)) return dok.createTextNode('');
-    const e = dok.createElementNS(NS_MATHML, simpul.tag);
-    const atribut = simpul.atribut ?? {};
-    if (atribut.display === 'block') e.setAttribute('display', 'block');
-    if (typeof atribut.width === 'string' && POLA_LEBAR.test(atribut.width)) e.setAttribute('width', atribut.width);
-    if (typeof simpul.teks === 'string') e.textContent = simpul.teks;
-    for (const anak of simpul.anak ?? []) e.append(mathml(anak));
-    return e;
-  }
-
-  /** Rumus; jika LaTeX tidak bisa diurai, sumbernya ditampilkan sebagai kode (tetap teks). */
+  /**
+   * Rumus; jika LaTeX tidak bisa diurai, sumbernya ditampilkan sebagai kode (tetap teks).
+   * Browser tanpa MathML mendapat teks linear yang setara, misalnya "(B × 100)/(M × t)" (rumusMathml.js).
+   * Pecahan garis miring sederhana di dalam rumus (6/100) ditampilkan sebagai pecahan bertingkat;
+   * \frac yang sudah ada tidak diubah.
+   */
   function rumus(tex, tampil) {
-    const pohon = latexKeMathml(tex, { tampil });
+    // \left( … \right) → kurung biasa dulu, agar pecahan garis miring di dalamnya (\left(6/100\right)) ikut dikonversi.
+    const pohon = latexKeMathml(garisMiringKeFrac(normalisasiPembatas(tex)), { tampil });
     const wadah = elemen(tampil ? 'div' : 'span', tampil ? 'tutor-rumus' : 'tutor-rumus-sebaris');
     if (pohon) {
-      wadah.append(mathml(pohon));
+      wadah.append(...simpulRumus(dok, pohon));
     } else {
       const kode = elemen('code');
       kode.textContent = tex;
@@ -55,7 +50,8 @@ function buatPerender(dok) {
   function inline(daftar) {
     const hasil = [];
     for (const s of daftar) {
-      if (s.jenis === 'teks') hasil.push(dok.createTextNode(s.teks));
+      // Pecahan garis miring di teks biasa (model lupa LaTeX, misalnya "p/100") → pecahan bertingkat.
+      if (s.jenis === 'teks') hasil.push(...teksDenganPecahan(s.teks, dok));
       else if (s.jenis === 'baris_baru') hasil.push(elemen('br'));
       else if (s.jenis === 'tebal' || s.jenis === 'miring') {
         const e = elemen(s.jenis === 'tebal' ? 'strong' : 'em');

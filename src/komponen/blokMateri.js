@@ -4,34 +4,43 @@
  */
 import { el, tombol } from './elemen.js';
 import { gambarMateri } from './gambarMateri.js';
+import { teksDenganPecahan } from './rumusMathml.js';
+
+/**
+ * Teks yang mungkin berisi rumus: pecahan garis miring (p/100, 8/12) tampil sebagai pecahan bertingkat.
+ * Teks lain tetap apa adanya (src/logika/pecahanRumus.js). Data materi/bank soal tidak diubah.
+ */
+export function teksRumus(tag, teks, atribut = {}) {
+  return el(tag, atribut, ...teksDenganPecahan(String(teks ?? '')));
+}
 
 export function kotakRumus(baris) {
-  return el('div', { className: 'kotak-rumus' }, ...baris.map((b) => el('p', { teks: b })));
+  return el('div', { className: 'kotak-rumus' }, ...baris.map((b) => teksRumus('p', b)));
 }
 
 export function tabelMateri({ kepala, baris }) {
   return el('div', { className: 'wadah-tabel' },
     el('table', { className: 'tabel' },
       el('thead', {}, el('tr', {}, ...kepala.map((k) => el('th', { scope: 'col', teks: k })))),
-      el('tbody', {}, ...baris.map((b) => el('tr', {}, ...b.map((s) => el('td', { teks: s })))))));
+      el('tbody', {}, ...baris.map((b) => el('tr', {}, ...b.map((s) => teksRumus('td', s)))))));
 }
 
 /** Isi satu kartu langkah materi. */
 export function isiKartu(kartu) {
   return el('div', { className: 'kartu isi-kartu' },
     el('h2', { teks: kartu.judul }),
-    ...kartu.teks.map((t) => el('p', { teks: t })),
+    ...kartu.teks.map((t) => teksRumus('p', t)),
     kartu.rumus ? kotakRumus(kartu.rumus) : null,
     kartu.tabel ? tabelMateri(kartu.tabel) : null,
     kartu.gambar ? gambarMateri(kartu.gambar) : null,
-    kartu.catatan ? el('p', { className: 'keterangan', teks: kartu.catatan }) : null);
+    kartu.catatan ? teksRumus('p', kartu.catatan, { className: 'keterangan' }) : null);
 }
 
 /** Satu langkah bernomor: "1 Pahami" + baris-barisnya. */
 export function blokLangkah(nomor, langkah, baris) {
   return el('li', { className: 'langkah' },
     el('span', { className: 'penanda-langkah', teks: `${nomor} ${langkah}` }),
-    ...baris.map((b) => el('p', { teks: b })));
+    ...baris.map((b) => teksRumus('p', b)));
 }
 
 /**

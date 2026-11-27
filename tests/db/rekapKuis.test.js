@@ -1,8 +1,11 @@
 // Tes Database: View Rekapitulasi Nilai Kuis untuk Peneliti (Fase 9, PRD PP-10).
-// Menguji: hak akses (anon/siswa ditolak, service_role diizinkan), privasi kolom,
-// dan akurasi kalkulasi skor, jumlah benar, salah, tidak dijawab, durasi, dan nilai tertinggi.
+// Menguji: hak akses (anon/siswa/service_role ditolak, hanya pemilik postgres), privasi kolom,
+// akurasi kalkulasi skor, jumlah benar, salah, tidak dijawab, durasi, nilai tertinggi,
+// dan status sesi terbuka/kedaluwarsa yang sama di kedua view.
 import { describe, test, expect, beforeAll } from 'vitest';
-import { buatDb, buatSiswa, sebagai, sebagaiAdmin, sebagaiAnon, rpcSebagai } from './bantuDb.js';
+import {
+  buatDb, buatSiswa, sebagai, sebagaiAdmin, sebagaiAnon, sebagaiServiceRole, rpcSebagai,
+} from './bantuDb.js';
 import { isiBankKuis } from './soalUji.js';
 
 let db;
@@ -73,12 +76,40 @@ describe('Hak Akses dan Keamanan View Rekap Kuis', () => {
     await sebagaiAdmin(db);
   });
 
-  test('admin / service_role dapat membaca kedua view dengan sukses', async () => {
+  test('service_role tidak bisa membaca kedua view (keputusan 19 November 2026)', async () => {
+    await sebagaiServiceRole(db);
+    await expect(db.query('select * from public.v_rekap_kuis')).rejects.toThrow(/permission denied/);
+    await expect(db.query('select * from public.v_rekap_sesi_kuis')).rejects.toThrow(/permission denied/);
+    await sebagaiAdmin(db);
+  });
+
+  test('pemilik view (postgres, dipakai dasbor Supabase) dapat membaca kedua view', async () => {
     await sebagaiAdmin(db);
     const rekap = await db.query('select * from public.v_rekap_kuis');
     const sesi = await db.query('select * from public.v_rekap_sesi_kuis');
     expect(rekap.rows.length).toBeGreaterThanOrEqual(4);
     expect(sesi.rows.length).toBeGreaterThanOrEqual(5); // 1 + 2 + 2
+  });
+
+  test('ACL kedua view hanya berisi pemilik: tanpa public, anon, authenticated, atau service_role', async () => {
+    await sebagaiAdmin(db);
+    const { rows } = await db.query(
+      `select c.relname, r.rolname as pemilik, coalesce(c.relacl::text, '') as acl
+       from pg_class c join pg_roles r on r.oid = c.relowner
+       where c.oid in ('public.v_rekap_kuis'::regclass, 'public.v_rekap_sesi_kuis'::regclass)`,
+    );
+    expect(rows).toHaveLength(2);
+    for (const { pemilik, acl } of rows) {
+      const penerima = [...acl.matchAll(/(?:^|[{,])([a-z_]*)=/g)].map((m) => m[1]);
+      expect(penerima, acl).toEqual([pemilik]);
+    }
+    // Tidak ada hak per kolom yang tersisa untuk peran aplikasi
+    const { rows: kolom } = await db.query(
+      `select grantee from information_schema.column_privileges
+       where table_schema = 'public' and table_name in ('v_rekap_kuis', 'v_rekap_sesi_kuis')
+         and grantee in ('PUBLIC', 'anon', 'authenticated', 'service_role')`,
+    );
+    expect(kolom).toHaveLength(0);
   });
 
   test('view tidak memuat kolom rahasia (auth_user_id, kode_hash, PIN, password)', async () => {
@@ -127,6 +158,9 @@ describe('Kalkulasi dan Akurasi Data v_rekap_kuis (Per Siswa)', () => {
     expect(r.p1_jumlah_benar).toBe(14);
     expect(r.p1_jumlah_salah).toBe(6); // 20 - 14
     expect(r.p1_jumlah_tidak_dijawab).toBe(2);
+    // jumlah_salah SUDAH mencakup soal tidak dijawab: 4 dijawab salah + 2 kosong = 6
+    expect(r.p1_jumlah_benar + r.p1_jumlah_salah).toBe(20);
+    expect(r.p1_jumlah_salah - r.p1_jumlah_tidak_dijawab).toBe(4);
     expect(r.p1_cara_selesai).toBe('siswa');
     expect(r.p1_mulai_pada).toBeDefined();
     expect(r.p1_selesai_pada).toBeDefined();
@@ -211,5 +245,44 @@ describe('Kalkulasi dan Akurasi Data v_rekap_sesi_kuis (Per Sesi)', () => {
       nilai_tertinggi_siswa: 90,
       status_sesi: 'selesai',
     });
+  });
+});
+
+describe('Status sesi terbuka: sama di kedua view (sedang_berjalan vs kedaluwarsa_belum_ditutup)', () => {
+  // Dua siswa dengan sesi P1 terbuka. Satu batas waktunya dimundurkan (hanya data uji PGlite)
+  // untuk meniru sesi yang lewat waktu tetapi belum ditutup server.
+  let siswaBerjalan;
+  let siswaKedaluwarsa;
+
+  beforeAll(async () => {
+    siswaBerjalan = await buatSiswa(db, { nama: 'gita_05', kelas: 'VIII-C' });
+    await rpcSebagai(db, siswaBerjalan, 'mulai_kuis');
+    siswaKedaluwarsa = await buatSiswa(db, { nama: 'hana_06', kelas: 'VIII-C' });
+    const s = await rpcSebagai(db, siswaKedaluwarsa, 'mulai_kuis');
+    await sebagaiAdmin(db);
+    await db.query(
+      `update public.sesi_kuis set mulai_pada = now() - interval '2 hours', batas_waktu = now() - interval '1 minute'
+       where id = $1`,
+      [s.sesi_kuis_id],
+    );
+  }, 30000);
+
+  const statusDuaView = async (siswaId) => {
+    await sebagaiAdmin(db);
+    const { rows: [rekap] } = await db.query('select status_kuis, p1_skor from public.v_rekap_kuis where siswa_id = $1', [siswaId]);
+    const { rows: [sesi] } = await db.query('select status_sesi, skor from public.v_rekap_sesi_kuis where siswa_id = $1', [siswaId]);
+    return { rekap, sesi };
+  };
+
+  test('sesi terbuka dalam batas waktu: sedang_berjalan di v_rekap_kuis dan berlangsung di v_rekap_sesi_kuis', async () => {
+    const { rekap, sesi } = await statusDuaView(siswaBerjalan.siswaId);
+    expect(rekap).toMatchObject({ status_kuis: 'sedang_berjalan', p1_skor: null });
+    expect(sesi).toMatchObject({ status_sesi: 'berlangsung', skor: null });
+  });
+
+  test('sesi lewat batas waktu tetapi belum ditutup: kedaluwarsa_belum_ditutup di kedua view, tanpa skor', async () => {
+    const { rekap, sesi } = await statusDuaView(siswaKedaluwarsa.siswaId);
+    expect(rekap).toMatchObject({ status_kuis: 'kedaluwarsa_belum_ditutup', p1_skor: null });
+    expect(sesi).toMatchObject({ status_sesi: 'kedaluwarsa_belum_ditutup', skor: null });
   });
 });

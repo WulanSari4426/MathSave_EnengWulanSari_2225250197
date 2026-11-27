@@ -452,6 +452,23 @@ body.tanpa-navigasi .navigasi-bawah {
   font-weight: 600;
 }
 
+/*
+ * Pecahan bertingkat di dalam teks (p/100 → pembilang di atas penyebut), src/komponen/rumusMathml.js.
+ * Ukuran mengikuti teks di sekitarnya; math-style normal agar pembilang/penyebut tidak mengecil (layar 360 px).
+ * Pecahan tidak dipecah di tengah; baris tetap boleh pindah di antara pecahan dan teks.
+ */
+.pecahan-sebaris {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.pecahan-sebaris math {
+  font-size: 1em;
+  math-style: normal;
+}
+
 .keterangan {
   color: var(--warna-teks-redup);
   font-size: var(--ukuran-keterangan);
@@ -524,6 +541,14 @@ body.tanpa-navigasi .navigasi-bawah {
 /* Kolom yang ditandai salah: garis merah + pesan teks berikon (tidak hanya warna) */
 .isian[aria-invalid='true'] {
   border-color: var(--warna-salah);
+}
+
+/* Kotak teks beberapa baris, misalnya penjelasan F-11 (design.md 5.7a) */
+.isian-panjang {
+  width: 100%;
+  min-height: calc(var(--tinggi-sentuh) * 2);
+  padding: var(--jarak-1) var(--jarak-2);
+  resize: vertical;
 }
 
 /* Pilihan kelas (<select> bawaan, design.md 5.0) */

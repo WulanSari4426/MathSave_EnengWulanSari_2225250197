@@ -106,6 +106,9 @@ describe('3.5 ambil_petunjuk', () => {
       level: 1, langkah: 'Pahami', teks: 'Petunjuk 1',
       sorotan: ['Rp2.000.000', '6% per tahun', '8 bulan'], level_maks: 3,
     });
+    // F-08 (PRD tabel petunjuk): tingkat 2 = rumus atau konsep, langkah Rencanakan
+    const dua = await rpcSebagai(db, rani, 'ambil_petunjuk', { p_soal_id: soalId, p_level: 2 });
+    expect(dua).toMatchObject({ level: 2, langkah: 'Rencanakan', teks: 'Petunjuk 2', sorotan: null, level_maks: 3 });
     const tiga = await rpcSebagai(db, rani, 'ambil_petunjuk', { p_soal_id: soalId, p_level: 3 });
     expect(tiga).toMatchObject({ level: 3, langkah: 'Hitung', teks: 'Petunjuk 3', sorotan: null });
   });

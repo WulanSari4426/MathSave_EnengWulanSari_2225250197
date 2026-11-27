@@ -6,6 +6,7 @@ const PESAN_GALAT_TUTOR = {
   SESI_TIDAK_VALID: 'Sesimu sudah berakhir. Silakan masuk lagi.',
   AKSES_SISWA_DITOLAK: 'Tutor AI hanya untuk akun siswa.',
   TUTOR_AI_SIBUK: 'Tutor AI sedang ramai. Tunggu sebentar, lalu coba lagi.',
+  TUTOR_AI_KUOTA_HABIS: 'Kuota Tutor AI hari ini sudah habis. Coba lagi besok, ya.',
   TUTOR_AI_LAMBAT: 'Tutor AI terlalu lama menjawab. Coba kirim lagi.',
   PESAN_TIDAK_VALID: 'Pesanmu belum bisa dikirim. Coba tulis ulang.',
   RIWAYAT_TIDAK_VALID: 'Percakapan terlalu panjang. Mulai percakapan baru, ya.',

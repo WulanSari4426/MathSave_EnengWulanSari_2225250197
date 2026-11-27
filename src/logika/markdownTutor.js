@@ -7,7 +7,10 @@
  *       tabel (| a | b | + baris pemisah), rumus display ($$…$$ atau \[…\]), blok kode (```),
  *       kutipan (>), garis (---).
  * Inline: **tebal**, __tebal__, *miring*, _miring_, `kode`, $rumus$, \(rumus\), $$rumus$$, \[rumus\].
+ * Cadangan rumus: perintah LaTeX tanpa pembatas (\frac{a}{b}, \times, …), `kode` berisi LaTeX,
+ * blok ```latex/```math, dan "$ … $" berspasi yang jelas berisi rumus juga dirender sebagai rumus.
  */
+import { normalisasiPembatas } from './latexKeMathml.js';
 
 const MAKS_KEDALAMAN_INLINE = 8;
 const MAKS_KEDALAMAN_BLOK = 6;
@@ -24,6 +27,75 @@ const POLA_KUTIPAN = /^\s*>\s?/;
 // ---------------------------------------------------------------------------
 
 const KARAKTER_ESCAPE = '\\`*_{}[]()#+-.!|$>~';
+
+// ---------------------------------------------------------------------------
+// Cadangan LaTeX tanpa pembatas: model kadang lupa menulis $…$, membungkus rumus dengan `…`,
+// atau memakai blok ```latex. Bagian itu tetap dikirim ke latexKeMathml (aman, tanpa HTML)
+// agar siswa tidak melihat kode LaTeX mentah.
+// ---------------------------------------------------------------------------
+
+/** Perintah yang hampir pasti rumus. Perintah lain di teks biasa tetap teks. */
+const POLA_PERINTAH_RUMUS = /\\(?:[dt]?frac|times|div|cdot|sqrt|pm|leq?|geq?|neq|approx)(?![a-zA-Z])/;
+const PERINTAH_PECAHAN_LEPAS = new Set(['frac', 'dfrac', 'tfrac']);
+const PERINTAH_SIMBOL_LEPAS = new Set(['times', 'div', 'cdot', 'pm', 'le', 'leq', 'ge', 'geq', 'neq', 'approx']);
+const BAHASA_RUMUS = new Set(['latex', 'tex', 'math', 'katex']);
+
+/** Akhir grup {…} seimbang di satu baris mulai dari indeks kurung buka, atau -1. */
+function akhirGrup(teks, i) {
+  if (teks[i] !== '{') return -1;
+  let tingkat = 0;
+  for (let k = i; k < teks.length; k += 1) {
+    const c = teks[k];
+    if (c === '\n') return -1;
+    if (c === '\\') { k += 1; continue; }
+    if (c === '{') tingkat += 1;
+    else if (c === '}') {
+      tingkat -= 1;
+      if (tingkat === 0) return k + 1;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Perintah rumus tanpa $ di teks biasa (\frac{p}{100}, \sqrt{x}, \times, …).
+ * @returns {{tex: string, akhir: number}|null}
+ */
+function bacaPerintahLepas(teks, i) {
+  const nama = /^\\([a-zA-Z]+)/.exec(teks.slice(i))?.[1];
+  if (!nama) return null;
+  let k = i + 1 + nama.length;
+  if (PERINTAH_SIMBOL_LEPAS.has(nama)) return { tex: `\\${nama}`, akhir: k };
+  const jumlahGrup = PERINTAH_PECAHAN_LEPAS.has(nama) ? 2 : nama === 'sqrt' ? 1 : 0;
+  if (jumlahGrup === 0) return null;
+  if (nama === 'sqrt' && teks[k] === '[') {
+    const tutup = teks.indexOf(']', k);
+    if (tutup === -1 || teks.slice(k, tutup).includes('\n')) return null;
+    k = tutup + 1;
+  }
+  for (let g = 0; g < jumlahGrup; g += 1) {
+    while (teks[k] === ' ') k += 1;
+    const akhir = akhirGrup(teks, k);
+    if (akhir === -1) return null;
+    k = akhir;
+  }
+  return { tex: teks.slice(i, k), akhir: k };
+}
+
+/** Isi `kode` atau blok kode yang sebenarnya rumus LaTeX → TeX-nya; selain itu null. */
+function texDariKode(isi) {
+  const t = isi.trim();
+  const dibungkus = /^\$\$([\s\S]+)\$\$$/.exec(t) ?? /^\$([^$]+)\$$/.exec(t);
+  if (dibungkus) return dibungkus[1].trim() || null;
+  return POLA_PERINTAH_RUMUS.test(t) ? t : null;
+}
+
+/** Beberapa baris rumus tanpa "\\" digabung menjadi baris-baris rumus (satu langkah per baris). */
+function gabungBarisRumus(tex) {
+  const baris = tex.split('\n').map((b) => b.trim()).filter(Boolean);
+  if (baris.length <= 1 || tex.includes('\\\\')) return tex.trim();
+  return baris.join(' \\\\ ');
+}
 
 /** Indeks "$" penutup rumus inline, atau -1. Aturan: tidak diawali/diakhiri spasi, satu baris. */
 function cariPenutupDolar(teks, mulai) {
@@ -91,6 +163,13 @@ export function uraiInline(teks, kedalaman = 0) {
           continue;
         }
       }
+      const lepas = bacaPerintahLepas(teks, i);
+      if (lepas) {
+        simpanTeks();
+        hasil.push({ jenis: 'rumus', tex: lepas.tex, tampil: false });
+        i = lepas.akhir;
+        continue;
+      }
       if (d !== undefined && KARAKTER_ESCAPE.includes(d)) {
         penyangga += d;
         i += 2;
@@ -105,7 +184,9 @@ export function uraiInline(teks, kedalaman = 0) {
       const j = teks.indexOf('`', i + 1);
       if (j > i + 1) {
         simpanTeks();
-        hasil.push({ jenis: 'kode', teks: teks.slice(i + 1, j) });
+        const isi = teks.slice(i + 1, j);
+        const tex = texDariKode(isi);
+        hasil.push(tex ? { jenis: 'rumus', tex, tampil: false } : { jenis: 'kode', teks: isi });
         i = j + 1;
         continue;
       }
@@ -130,6 +211,15 @@ export function uraiInline(teks, kedalaman = 0) {
         simpanTeks();
         hasil.push({ jenis: 'rumus', tex: teks.slice(i + 1, j).trim(), tampil: false });
         i = j + 1;
+        continue;
+      }
+      // "$ B = 5 $" (ada spasi di dalam pembatas): tetap rumus jika isinya jelas rumus (ada "=" atau perintah).
+      const k = teks.indexOf('$', i + 1);
+      const isiLonggar = k > i + 1 ? teks.slice(i + 1, k) : '';
+      if (isiLonggar.trim() && !isiLonggar.includes('\n') && /\\[a-zA-Z]|=/.test(isiLonggar)) {
+        simpanTeks();
+        hasil.push({ jenis: 'rumus', tex: isiLonggar.trim(), tampil: false });
+        i = k + 1;
         continue;
       }
     }
@@ -336,7 +426,12 @@ function uraiBlokBaris(baris, kedalaman) {
       const isi = [];
       let k = i + 1;
       while (k < baris.length && !POLA_PAGAR.test(baris[k])) { isi.push(baris[k]); k += 1; }
-      hasil.push({ jenis: 'kode', teks: isi.join('\n') });
+      const teksKode = isi.join('\n');
+      // ```latex / ```math, atau blok kode tanpa bahasa yang isinya rumus → rumus display.
+      const bahasa = /^\s*```\s*([A-Za-z]*)/.exec(b)[1].toLowerCase();
+      const tex = BAHASA_RUMUS.has(bahasa) ? texDariKode(teksKode) ?? teksKode.trim()
+        : bahasa === '' ? texDariKode(teksKode) : null;
+      hasil.push(tex ? { jenis: 'rumus', tex: gabungBarisRumus(tex) } : { jenis: 'kode', teks: teksKode });
       i = k + 1;
       continue;
     }
@@ -397,5 +492,22 @@ function uraiBlokBaris(baris, kedalaman) {
  */
 export function uraiMarkdown(teks) {
   if (typeof teks !== 'string' || teks.trim() === '') return [];
-  return uraiBlokBaris(teks.replace(/\r\n?/g, '\n').split('\n'), 0);
+  return uraiBlokBaris(normalisasiPembatasBaris(teks.replace(/\r\n?/g, '\n').split('\n')), 0);
+}
+
+/**
+ * \left( … \right) dan sejenisnya → kurung biasa, agar rumus tanpa pembatas $ tidak menampilkan kode mentah
+ * (temuan Nemotron skenario 13). Isi blok kode bahasa pemrograman lain (```python, …) tidak diubah.
+ */
+function normalisasiPembatasBaris(baris) {
+  let dalamKodeLain = false;
+  return baris.map((b) => {
+    if (POLA_PAGAR.test(b)) {
+      const bahasa = /^\s*```\s*([A-Za-z]*)/.exec(b)[1].toLowerCase();
+      if (dalamKodeLain) dalamKodeLain = false;
+      else if (bahasa && !BAHASA_RUMUS.has(bahasa)) dalamKodeLain = true;
+      return b;
+    }
+    return dalamKodeLain ? b : normalisasiPembatas(b);
+  });
 }

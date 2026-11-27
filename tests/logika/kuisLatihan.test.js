@@ -2,7 +2,9 @@
 import { describe, test, expect } from 'vitest';
 import {
   labelJawaban, pecahSorotan, susunDiketahui, ringkasLatihan, durasiDetik, PILIHAN_DITANYA,
+  BATAS_PENJELASAN, periksaIsiPenjelasan,
 } from '../../src/logika/latihan.js';
+import { readFileSync } from 'node:fs';
 import {
   hitungSelisihJam, sisaWaktuMs, formatSisaWaktu, perluPengingat, petaTersimpan, antreJawaban,
   cocokkanAntrean, statusSoal, jawabanBerlaku, ringkasStatus, teksKonfirmasi, teksStatusJawaban,
@@ -49,6 +51,57 @@ describe('Latihan (F-05, F-06, F-08)', () => {
     expect(r).toEqual({ jumlahSoal: 4, dikerjakan: 3, benarPertama: 1, pernahBenar: 2, petunjuk: 5 });
     expect(durasiDetik(1000, 4600)).toBe(4);
     expect(durasiDetik(5000, 1000)).toBe(0);
+  });
+});
+
+describe('F-11 Jelaskan dengan kata-katamu', () => {
+  test('isian kosong atau hanya spasi ditolak sebelum dikirim', () => {
+    for (const t of ['', '   ', '\n\t', null, undefined]) {
+      expect(periksaIsiPenjelasan(t)).toEqual({ ok: false, pesan: 'Tulis penjelasanmu dulu.' });
+    }
+  });
+
+  test('spasi di awal/akhir dibuang; batas 500 karakter dihitung per karakter (sama dengan server)', () => {
+    expect(BATAS_PENJELASAN).toBe(500);
+    expect(periksaIsiPenjelasan('  Karena 8 bulan = 8/12 tahun.  ')).toEqual({ ok: true, isi: 'Karena 8 bulan = 8/12 tahun.' });
+    expect(periksaIsiPenjelasan('a'.repeat(500))).toEqual({ ok: true, isi: 'a'.repeat(500) });
+    expect(periksaIsiPenjelasan(`  ${'a'.repeat(500)}  `).ok).toBe(true);
+    expect(periksaIsiPenjelasan('a'.repeat(501))).toEqual({ ok: false, pesan: 'Penjelasan paling banyak 500 karakter.' });
+    // Satu karakter di luar BMP (2 unit UTF-16) tetap dihitung satu karakter
+    expect(periksaIsiPenjelasan('𝑥'.repeat(500)).ok).toBe(true);
+  });
+
+  test('halaman latihan: tombol penjelasan hanya setelah jawaban benar, lewat simpanPenjelasan, tanpa innerHTML', () => {
+    const kode = readFileSync('src/halaman/latihan.js', 'utf8');
+    expect(kode).toMatch(/data\.benar \? tombol\('Jelaskan dengan kata-katamu', \(\) => bukaPenjelasan\(soal, c\)/);
+    expect(kode).toMatch(/periksaIsiPenjelasan\(kolom\.value\)/);
+    expect(kode).toMatch(/await simpanPenjelasan\(soal\.id, cek\.isi\)/);
+    expect(kode).toMatch(/maxlength: BATAS_PENJELASAN/);
+    expect(kode).toMatch(/tidak dinilai/);
+    expect(kode).not.toMatch(/supabase\.rpc|innerHTML/);
+  });
+
+  test('membaca kembali: hanya di lembar setelah jawaban benar, label jelas, tanpa kolom baru jika sudah ada atau gagal', () => {
+    const kode = readFileSync('src/halaman/latihan.js', 'utf8');
+    const lembar = kode.slice(kode.indexOf('function bukaPenjelasan'), kode.indexOf('function tampilkanRingkasan'));
+    // Dibaca hanya di dalam lembar (dibuka setelah jawaban benar), tidak di layar soal sebelum menjawab
+    expect(kode.match(/ambilPenjelasanSaya\(/g)).toHaveLength(1);
+    expect(lembar).toMatch(/await ambilPenjelasanSaya\(soal\.id\)/);
+    expect(lembar).toMatch(/'Penjelasanmu sebelumnya'/);
+    // Gagal membaca → kotak galat + Coba lagi, bukan kolom isian (mencegah duplikat tanpa sengaja)
+    expect(lembar).toMatch(/if \(!hasil\.ok\) \{\s*isiUlang\(lembar\.isi, kotakGalat\(hasil\.kode_galat, muatPenjelasan\), tutup\(\)\);\s*return;/);
+    // Sudah ada penjelasan (lama atau baru) → tampilkan, bukan kolom isian
+    expect(lembar).toMatch(/if \(c\.penjelasan\) \{[\s\S]*?return;\s*\}\s*tampilkanIsian\(\);/);
+    // Penjelasan lama tidak pernah dikirim ulang atau diubah otomatis
+    expect(lembar.match(/simpanPenjelasan\(/g)).toHaveLength(1);
+    expect(lembar).toMatch(/simpanPenjelasan\(soal\.id, cek\.isi\)/);
+  });
+
+  test('api.js: ambilPenjelasanSaya tidak pernah mengirim siswa_id', () => {
+    const api = readFileSync('src/layanan/api.js', 'utf8');
+    const fungsi = api.slice(api.indexOf('export async function ambilPenjelasanSaya'));
+    expect(fungsi).toMatch(/\.from\('penjelasan_siswa'\)[\s\S]*\.eq\('soal_id', soalId\)/);
+    expect(fungsi.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')).not.toMatch(/siswa_id/);
   });
 });
 

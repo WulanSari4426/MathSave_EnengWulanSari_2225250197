@@ -136,7 +136,7 @@ Tanda `[x]` di bawah berarti kode sudah ditulis dan logikanya lulus tes lokal (V
 **Pengujian integrasi yang masih dibutuhkan (Supabase asli)**
 
 - [ ] Menjalankan migrasi `20261112000001` sampai `20261112000004`, lalu men-*deploy* ketiga Edge Function (`supabase functions deploy masuk-kode daftar-pertama atur-pin-baru`)
-- [ ] Memastikan variabel bawaan Edge Function (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) tersedia dengan nama itu di proyek baru. Jika proyek memakai kunci publik format baru (bukan JWT), periksa apakah fungsi perlu di-*deploy* dengan `--no-verify-jwt`.
+- [ ] Memastikan variabel bawaan Edge Function (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`) tersedia dengan nama itu di proyek baru. *(Diperbarui 23 November 2026: `verify_jwt` sudah diputuskan di `supabase/config.toml`, yaitu `false` untuk ketiga fungsi login dan `true` untuk `tutor-ai`; lihat api.md 2e.8. Tanda `--no-verify-jwt` tidak perlu.)*
 - [ ] `signInWithPassword` dengan kata sandi salah benar-benar menghasilkan galat status 400 (dipakai `alatSupabase.js` untuk membedakan "PIN salah" dari gangguan server)
 - [ ] Panggilan dari browser HP lewat link Netlify lolos CORS
 - [ ] Mengulang seluruh daftar "Selesai jika" di bawah dengan akun dan HP sungguhan, termasuk 10 permintaan gagal bersamaan (PGlite hanya punya satu koneksi)
@@ -278,9 +278,10 @@ Keputusan KF-05f disetujui 12 November 2026 (PRD F-01). Rancangan teknis ada di 
 - [x] `penangan.js` `ambilIp`: hanya `cf-connecting-ip`; `x-forwarded-for`/`x-real-ip` tidak dipercaya (T3).
 - [x] Galat Supabase Auth lewat `error.code`/status (`_bersama/galatAuth.js`): 429 → 503 `LAYANAN_SIBUK` dan tidak dihitung gagal. Masuk otomatis gagal setelah akun dibuat atau PIN diganti → 201 (bukan 500).
 - [x] Kunci Edge Function dari `SUPABASE_SECRET_KEYS`/`SUPABASE_PUBLISHABLE_KEYS` dengan cadangan kunci lama (`_bersama/kunciSupabase.js`, T7).
-- [x] Frontend mengirim kunci publik hanya di header `apikey`. `verify_jwt` tetap bawaan (`true`), dan `config.toml` tidak diubah (api.md 2e.8).
+- [x] Frontend mengirim kunci publik hanya di header `apikey` (api.md 2e.8).
+- [x] `verify_jwt` ditulis eksplisit di `supabase/config.toml` (keputusan final 23 November 2026): `false` untuk `daftar-pertama`, `masuk-kode`, dan `atur-pin-baru` (endpoint sebelum autentikasi; gateway tidak memverifikasi JWT, dan perlindungannya di dalam fungsi), `true` untuk `tutor-ai`. Kunci publik bukan autentikasi pengguna (api.md 2e.8).
 - [x] Tes: `tests/login/penguncianBertingkat.test.js`, `tests/login/galatAuthDanIp.test.js`, `tests/db/penguncian_bertingkat.test.js`.
-- [ ] **Diuji di proyek asli (Tahap 7):** (a) fungsi gema sementara memastikan `cf-connecting-ip` ada dan nilai palsu dari klien tidak diteruskan; (b) permintaan hanya dengan header `apikey` diterima platform saat `verify_jwt = true`; (c) batas laju masuk Supabase Auth (Auth → Rate Limits) cukup untuk 30 login dalam beberapa menit dari IP Edge Function; (d) email `.invalid` diterima `createUser` (T6).
+- [ ] **Diuji di proyek asli (Tahap 7):** (a) fungsi gema sementara memastikan `cf-connecting-ip` ada dan nilai palsu dari klien tidak diteruskan; (b) setelah deploy dengan `config.toml` terbaru, ketiga fungsi login menerima permintaan tanpa JWT (`verify_jwt = false`) dan tetap menolak kode kelas/PIN/kode reset yang salah, sedangkan `tutor-ai` menolak permintaan tanpa JWT siswa yang sah (`verify_jwt = true`); (c) batas laju masuk Supabase Auth (Auth → Rate Limits) cukup untuk 30 login dalam beberapa menit dari IP Edge Function; (d) email `.invalid` diterima `createUser` (T6).
 
 **Tahap 7 — Penerapan (hanya dengan izin pengembang)**
 
@@ -314,7 +315,8 @@ Keputusan KF-05f disetujui 12 November 2026 (PRD F-01). Rancangan teknis ada di 
 
 - [x] Menyusun **bank soal latihan** ±60 soal (`bank = 'latihan'`, semuanya isian; P0: 6, M2: 10, M3: 12, M4: 10, M5: 14, M6: 8), masing-masing dengan 4 petunjuk dan pembahasan 4 langkah
 - [x] Memastikan **tidak ada soal yang sama** di bank latihan dan bank kuis (KF-14 S1). Setiap soal punya tepat satu nilai `bank`, dan isi soal kuis tidak disalin ke latihan.
-- [x] Variasi konteks cerita (koperasi sekolah, bank, menabung untuk membeli barang, membandingkan dua tawaran)
+- [x] Variasi konteks cerita di bank soal (koperasi sekolah, koperasi, bank, bank desa, menabung untuk membeli barang). Dijaga tes `tests/db/bankSoal.test.js` "Variasi konteks cerita untuk transfer (KB-13)".
+- [ ] Soal **membandingkan dua tawaran** (perbandingan/keputusan) di bank soal. *(Koreksi 24 November 2026: sebelumnya ikut dicentang di butir di atas, padahal bank soal belum memuat soal perbandingan; contohnya baru ada di materi M6 "Contoh: membandingkan dua tawaran". Menambah soal berarti mengubah bank soal yang diperiksa dosen/guru, jadi menunggu keputusan pengembang: PRD 3A.5 RMT-R07.)*
 - [x] Semua petunjuk, pembahasan, dan opsi soal memakai notasi KF-03 (M, B, p, t, A). Huruf A sebagai simbol selalu disertai istilahnya agar tidak tertukar dengan huruf opsi A–D.
 - [x] Setiap soal bank latihan punya **tepat 3 petunjuk** sesuai KF-15, dan diperiksa bahwa **tidak ada petunjuk yang memuat jawaban akhir** (misalnya cek otomatis di skrip *seed* bahwa teks petunjuk tidak memuat nilai `jawaban` yang diformat). Soal bank kuis tanpa petunjuk.
 - [x] Skrip *seed* menghitung `jawaban` dan `pola_kesalahan` memakai `bungaTunggal.js` dan `diagnosis.js`
@@ -495,8 +497,14 @@ Spesifikasi: [PRD.md](PRD.md) F-07 (diperbarui 11 November 2026): **20 soal (15 
 
 ## Fase 12 — Fitur Tambahan (Could)
 
-- [ ] F-11 Jelaskan dengan kata-katamu (`simpan_penjelasan`)
-
+- [x] F-11 Jelaskan dengan kata-katamu (`simpan_penjelasan`): tombol di layar latihan setelah jawaban benar, lembar dengan kotak teks maksimal 500 karakter, tidak dinilai (PRD F-11, design.md 5.7a). Tes: `tests/logika/kuisLatihan.test.js` (validasi dan halaman), `tests/belajar/kontrakRpc.test.js` (kontrak RPC di PGlite).
+- [x] F-11 diuji di Supabase asli setelah deploy, dengan akun uji non-penelitian (hasil dilaporkan pengembang 27 November 2026): simpan, lalu baca ulang setelah login ulang ("Penjelasanmu sebelumnya"); lalu dicoba di ponsel Android 360 px (kotak teks, papan ketik, lembar). Lulus: simpan dan baca ulang, privasi antarakun (akun lain tidak bisa membaca penjelasan), batas 500 karakter, isian kosong dan hanya spasi ditolak, karakter khusus tersimpan dan tampil apa adanya, tampilan 360 px di ponsel Android asli dan emulasi Chrome DevTools.
+- [ ] F-11: hasil uji "penggantian penjelasan" **belum dapat dikonfirmasi** (27 November 2026). Laporan awal bahwa penjelasan bisa diganti tidak didukung catatan uji, dan tidak cocok dengan desain dan kode saat ini: lembar menampilkan "Penjelasanmu sebelumnya" tanpa kolom isian (design.md 5.7a). RPC `simpan_penjelasan` memang bisa dipanggil lagi dan menambah baris baru, lalu yang terbaru yang dibaca (api.md 3.11a). Desain dan kode tidak diubah. Perlu diuji ulang dengan cara uji yang dicatat.
+- [x] F-11 membaca ulang penjelasan setelah sesi latihan (26 November 2026): `ambilPenjelasanSaya(soalId)` memakai SELECT langsung `penjelasan_siswa` dengan RLS milik sendiri yang sudah ada, tanpa migrasi (api.md 3.11a). Penjelasan lama tampil sebagai "Penjelasanmu sebelumnya" di lembar F-11 setelah jawaban benar (design.md 5.7a). Tes: `tests/belajar/kontrakRpc.test.js` (milik sendiri terbaca, kosong, siswa lain tidak bisa membaca, terbaru, galat), `tests/logika/kuisLatihan.test.js`.
+- [ ] F-11: menampilkan daftar penjelasan di Riwayat. Belum dikerjakan; teks soal tidak bisa dibaca langsung dari tabel `soal`, jadi butuh RPC baru dan keputusan pengembang.
+- [x] F-11 keamanan (26 November 2026): migrasi `20261126000001_cabut_insert_penjelasan.sql` mencabut INSERT langsung `authenticated` ke `penjelasan_siswa` dan menghapus kebijakan `penjelasan_tambah_milik_sendiri`. Penambahan penjelasan hanya lewat RPC `simpan_penjelasan`. SELECT milik sendiri tetap, anon/PUBLIC tanpa hak, dan hak EXECUTE RPC tidak disentuh (architecture.md tabel RLS, api.md 3.11). Tes: `tests/db/keamanan.test.js`: INSERT langsung ditolak (milik sendiri, siswa lain, soal belum benar), UPDATE/DELETE ditolak, RPC tetap berhasil setelah benar dan menolak sebelum benar, SELECT milik sendiri tetap, katalog hak dan kebijakan, data lama utuh saat migrasi diterapkan.
+- [x] F-11 keamanan: menerapkan migrasi `20261126000001` ke Supabase production (project `icpbxvxhxtqonhojhdpq`, dicatat 27 November 2026), lalu memastikan lewat kueri katalog baca saja. Hasil: `authenticated` hanya SELECT (INSERT/UPDATE/DELETE ditolak), `anon` dan `PUBLIC` tanpa hak tabel, hanya kebijakan SELECT milik sendiri `penjelasan_baca_milik_sendiri` yang tersisa, RLS aktif, RPC `simpan_penjelasan` tetap `SECURITY DEFINER` dengan EXECUTE untuk `authenticated` (bukan `anon`) (api.md 3.11, architecture.md tabel RLS). Pengujian perilaku lewat aplikasi tetap pending di tugas "F-11 diuji di Supabase asli".
+- [ ] F-11 keamanan (opsional, butuh izin karena membaca data siswa): menghitung penjelasan lama di production yang masuk lewat INSERT langsung untuk soal yang belum pernah dijawab benar.
 ## Fase 12A — Pretest dan Posttest Mathematical Literacy (F-12, KF-05e)
 
 Spesifikasi: PRD F-12. Fase ini **tidak bisa dimulai** sebelum prasyarat terpenuhi.

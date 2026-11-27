@@ -91,3 +91,21 @@ export function ringkasLatihan(catatan) {
 
 /** Lama mengerjakan dalam detik bulat, tidak pernah negatif. */
 export const durasiDetik = (mulaiMs, sekarangMs) => Math.max(0, Math.round((sekarangMs - mulaiMs) / 1000));
+
+/** F-11: batas panjang penjelasan siswa (api.md 3.11, `simpan_penjelasan`). */
+export const BATAS_PENJELASAN = 500;
+
+/**
+ * F-11 "Jelaskan dengan kata-katamu": periksa isian sebelum dikirim. Server tetap memeriksa ulang.
+ * Panjang dihitung per karakter (seperti length() di PostgreSQL), setelah spasi di awal/akhir dibuang.
+ * @param {string} teks
+ * @returns {{ ok: true, isi: string } | { ok: false, pesan: string }}
+ */
+export function periksaIsiPenjelasan(teks) {
+  const isi = String(teks ?? '').trim();
+  if (!isi) return { ok: false, pesan: 'Tulis penjelasanmu dulu.' };
+  if (Array.from(isi).length > BATAS_PENJELASAN) {
+    return { ok: false, pesan: `Penjelasan paling banyak ${BATAS_PENJELASAN} karakter.` };
+  }
+  return { ok: true, isi };
+}
